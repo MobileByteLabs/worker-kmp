@@ -5,7 +5,15 @@ pluginManagement {
     repositories {
         google()
         mavenCentral()
-        maven { url = uri("https://maven.pkg.jetbrains.space/public/p/compose/dev") }
+        // Compose MP dev repo — serves ONLY org.jetbrains.compose* artifacts. The content filter is
+        // mandatory: without it Gradle queries this repo for EVERY plugin marker, and an adverse
+        // response (JetBrains Space returns 401 for a missing path in CI; the host is unreachable in
+        // some sandboxes) aborts marker resolution for plugins that live on the Gradle Plugin Portal
+        // (e.g. com.diffplug.spotless), failing the whole build at configuration time.
+        maven {
+            url = uri("https://maven.pkg.jetbrains.space/public/p/compose/dev")
+            content { includeGroupByRegex("org\\.jetbrains\\.compose.*") }
+        }
         gradlePluginPortal()
     }
 }
