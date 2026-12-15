@@ -160,9 +160,14 @@ mavenPublishing {
     // publish workflow fails with "task not found". `automaticRelease = true`
     // mirrors the project-wide SONATYPE_AUTOMATIC_RELEASE setting.
     publishToMavenCentral(automaticRelease = true)
-    // Sign only for a real Central release. A local/dev publish (publishToMavenLocal for a composite
-    // consumer) must not require the release GPG key — pass -PRELEASE_SIGNING_ENABLED=false to skip it.
-    if (providers.gradleProperty("RELEASE_SIGNING_ENABLED").orNull != "false") {
+    // Sign for real releases. A local/dev publish (publishToMavenLocal for a composite consumer) opts
+    // out of the GPG key with -PRELEASE_SIGNING_ENABLED=false (also accepts 0 / empty / any case). The
+    // DEFAULT is "sign": an unset or unrecognised value signs, so Maven Central can never silently skip.
+    val releaseSigningEnabled = when (providers.gradleProperty("RELEASE_SIGNING_ENABLED").orNull?.lowercase()) {
+        "false", "0", "" -> false
+        else -> true
+    }
+    if (releaseSigningEnabled) {
         signAllPublications()
     }
     coordinates(
