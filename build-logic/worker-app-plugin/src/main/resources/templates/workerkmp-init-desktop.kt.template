@@ -15,8 +15,7 @@ import io.github.mobilebytelabs.worker.koin.WorkerKmpHostConfig
 import io.github.mobilebytelabs.worker.koin.workKoinModulePrivateApi
 import io.github.mobilebytelabs.worker.registry.workerRegistry
 import org.koin.core.context.loadKoinModules
-import org.koin.mp.KoinPlatform.getKoin
-import org.koin.mp.KoinPlatformTools
+{{getKoinImport}}import org.koin.mp.KoinPlatformTools
 {{workerImports}}
 
 internal fun installWorkerKmpDesktop() {
@@ -24,12 +23,16 @@ internal fun installWorkerKmpDesktop() {
     val registry = workerRegistry {
 {{workerRegistrationsForDesktop}}
     }
-    // Read a consumer-provided WorkerConfig from Koin (e.g. single { WorkerConfig(iosConfig = ...) })
-    // so platform config (notably iOS BGTask identifiers) actually reaches the factory. Falls back to
-    // defaults when the consumer registers none. (Fixes: empty WorkerConfig() left iOS workers unscheduled.)
-    val workerConfig = getKoin().getOrNull<WorkerConfig>() ?: WorkerConfig()
-    loadKoinModules(workKoinModulePrivateApi(workerConfig, registry, factory))
+    // Resolve the running Koin context once, null-safe. This init runs after the consumer has
+    // started Koin and loaded its modules; tolerating a not-yet-present context keeps both reads
+    // below defensive and consistent (no throw if a consumer mis-orders startup).
     val koin = KoinPlatformTools.defaultContext().getOrNull()
+    // Read a consumer-provided WorkerConfig — register it in a Koin module loaded BEFORE this init
+    // runs, e.g. `single { WorkerConfig(iosConfig = ...) }` — so platform config (notably iOS BGTask
+    // identifiers) actually reaches the factory. Falls back to defaults when none is registered.
+    // (Fixes: a hardcoded empty WorkerConfig() left iOS background workers unscheduled.)
+    val workerConfig = koin?.getOrNull(WorkerConfig::class) ?: WorkerConfig()
+    loadKoinModules(workKoinModulePrivateApi(workerConfig, registry, factory))
     WorkerKmpHost.initialize(
         koin?.getOrNull(WorkerKmpHostConfig::class) ?: WorkerKmpHostConfig(),
     )
