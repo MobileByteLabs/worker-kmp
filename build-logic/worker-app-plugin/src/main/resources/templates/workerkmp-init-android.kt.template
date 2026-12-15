@@ -26,7 +26,11 @@ internal fun installWorkerKmpAndroid(application: Application) {
     val registry = workerRegistry {
 {{workerRegistrationsForAndroid}}
     }
-    loadKoinModules(workKoinModulePrivateApi(WorkerConfig(), registry, factory))
+    // Read a consumer-provided WorkerConfig from Koin (e.g. single { WorkerConfig(iosConfig = ...) })
+    // so platform config (notably iOS BGTask identifiers) actually reaches the factory. Falls back to
+    // defaults when the consumer registers none. (Fixes: empty WorkerConfig() left iOS workers unscheduled.)
+    val workerConfig = getKoin().getOrNull<WorkerConfig>() ?: WorkerConfig()
+    loadKoinModules(workKoinModulePrivateApi(workerConfig, registry, factory))
     val koin = KoinPlatformTools.defaultContext().getOrNull()
     WorkerKmpHost.initialize(
         koin?.getOrNull(WorkerKmpHostConfig::class) ?: WorkerKmpHostConfig(),

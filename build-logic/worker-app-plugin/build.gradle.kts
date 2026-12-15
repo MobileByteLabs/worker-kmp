@@ -160,7 +160,11 @@ mavenPublishing {
     // publish workflow fails with "task not found". `automaticRelease = true`
     // mirrors the project-wide SONATYPE_AUTOMATIC_RELEASE setting.
     publishToMavenCentral(automaticRelease = true)
-    signAllPublications()
+    // Sign only for a real Central release. A local/dev publish (publishToMavenLocal for a composite
+    // consumer) must not require the release GPG key — pass -PRELEASE_SIGNING_ENABLED=false to skip it.
+    if (providers.gradleProperty("RELEASE_SIGNING_ENABLED").orNull != "false") {
+        signAllPublications()
+    }
     coordinates(
         groupId = "io.github.mobilebytelabs",
         artifactId = "worker-app-plugin",
