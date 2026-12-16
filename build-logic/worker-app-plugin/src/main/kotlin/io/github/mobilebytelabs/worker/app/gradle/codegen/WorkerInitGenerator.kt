@@ -55,6 +55,16 @@ internal object WorkerInitGenerator {
             renderRegistration(worker)
         }
 
+        // `getKoin()` is referenced only by worker-dependency registrations (`getKoin().get(...)`).
+        // A workers-only / dependency-free model emits none, so the import would be unused — emit it
+        // conditionally to keep generated files warning-clean. The config + host reads below use the
+        // null-safe `KoinPlatformTools.defaultContext().getOrNull()` handle instead, never `getKoin()`.
+        val getKoinImport = if ("getKoin(" in registrations) {
+            "import org.koin.mp.KoinPlatform.getKoin\n"
+        } else {
+            ""
+        }
+
         val template = TemplateEngine.load("workerkmp-init-${platform.templateSuffix}.kt.template")
         val rendered = TemplateEngine.render(
             template = template,
@@ -62,6 +72,7 @@ internal object WorkerInitGenerator {
             extras = mapOf(
                 "workerImports" to importLines,
                 registrationKey to registrations,
+                "getKoinImport" to getKoinImport,
             ),
         )
 

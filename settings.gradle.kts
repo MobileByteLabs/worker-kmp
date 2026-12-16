@@ -5,7 +5,15 @@ pluginManagement {
     repositories {
         google()
         mavenCentral()
-        maven { url = uri("https://maven.pkg.jetbrains.space/public/p/compose/dev") }
+        // Compose MP dev repo — serves ONLY org.jetbrains.compose* artifacts. The content filter is
+        // mandatory: without it Gradle queries this repo for EVERY plugin marker, and an adverse
+        // response (JetBrains Space returns 401 for a missing path in CI; the host is unreachable in
+        // some sandboxes) aborts marker resolution for plugins that live on the Gradle Plugin Portal
+        // (e.g. com.diffplug.spotless), failing the whole build at configuration time.
+        maven {
+            url = uri("https://maven.pkg.jetbrains.space/public/p/compose/dev")
+            content { includeGroupByRegex("org\\.jetbrains\\.compose.*") }
+        }
         gradlePluginPortal()
     }
 }
@@ -15,7 +23,14 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven { url = uri("https://maven.pkg.jetbrains.space/public/p/compose/dev") }
+        // Same content filter as pluginManagement (above): restrict compose-dev to JetBrains
+        // Compose/Skiko groups. Without it Gradle queries this repo for unrelated modules — e.g.
+        // org.nodejs:node for the wasmJs toolchain — and an adverse response aborts resolution
+        // before the dedicated Node.js/Yarn/Binaryen repos (which ARE content-filtered) are reached.
+        maven {
+            url = uri("https://maven.pkg.jetbrains.space/public/p/compose/dev")
+            content { includeGroupByRegex("org\\.jetbrains\\.(compose|skiko).*") }
+        }
         ivy {
             name = "Node.js"
             setUrl("https://nodejs.org/dist")
