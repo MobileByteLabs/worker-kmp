@@ -12,6 +12,7 @@ import io.github.mobilebytelabs.worker.WorkManager
 import io.github.mobilebytelabs.worker.WorkRequest
 import io.github.mobilebytelabs.worker.WorkResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +32,11 @@ class DesktopWorkManager internal constructor(
     private val config: DesktopWorkManagerConfig = DesktopWorkManagerConfig.DEFAULT,
     private val workerFactory: DesktopWorkerFactory = ReflectionWorkerFactory,
     private val persistence: DesktopWorkPersistence,
+    // Dispatcher backing the internal work scope. Defaults to Dispatchers.IO for production; tests
+    // inject a StandardTestDispatcher so the worker job AND the async persistence writes/deletes run
+    // on the test scheduler and settle deterministically under advanceUntilIdle() — no wall-clock
+    // polling, which is what made persistence_* tests flaky on loaded CI runners.
+    dispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : WorkManager {
 
     constructor(
@@ -39,7 +45,7 @@ class DesktopWorkManager internal constructor(
     ) : this(config, workerFactory, createDesktopWorkPersistence(config))
 
     private val scope = CoroutineScope(
-        SupervisorJob() + Dispatchers.IO + CoroutineName("DesktopWorkManager"),
+        SupervisorJob() + dispatcher + CoroutineName("DesktopWorkManager"),
     )
     private val jobRegistry = ConcurrentHashMap<Uuid, Job>()
     private val stateStore = DesktopWorkStateStore(persistence, scope)
