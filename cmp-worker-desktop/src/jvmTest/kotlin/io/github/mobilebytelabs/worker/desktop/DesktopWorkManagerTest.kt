@@ -15,6 +15,8 @@ import io.github.mobilebytelabs.worker.workDataOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlin.test.Test
@@ -293,26 +295,30 @@ class DesktopWorkManagerTest {
     }
 
     @Test
-    fun persistence_succeededWork_removedFromPersistence() = runTest(timeout = 3.minutes) {
+    fun persistence_succeededWork_removedFromPersistence() = runTest {
+        // DETERMINISTIC (no wall-clock polling). History of this test was a losing battle of
+        // `eventually` timeout bumps (2s → 10s → 20s → 60s → 3min) because the real flake was
+        // NOT a slow worker: `eventually` blocked Dispatchers.IO threads with Thread.sleep while
+        // the WorkManager's own IO scope needed those threads to run the worker AND the async
+        // post-success `persistence.delete` (scope.launch in DesktopWorkStateStore) — a self-
+        // inflicted thread-starvation that got worse under loaded CI runners. The permanent fix
+        // is to inject this test's scheduler into the WorkManager so the worker job and the async
+        // delete both run under advanceUntilIdle(), settling in virtual time with zero polling.
         val sharedPersistence = InMemoryDesktopWorkPersistence()
-        val wm = workManager(sharedPersistence)
+        val wm = DesktopWorkManager(
+            config = inMemoryConfig,
+            workerFactory = FakeFactory,
+            persistence = sharedPersistence,
+            dispatcher = StandardTestDispatcher(testScheduler),
+        )
         val request = OneTimeWorkRequestBuilder<SuccessWorker>(SuccessWorker::class.qualifiedName!!).build()
         val id = wm.enqueue(request)
-        // CI runners (especially under load) can take significant wall-clock time for
-        // the worker to transition to SUCCEEDED + the post-success persistence cleanup
-        // to settle. History: 2s → 10s (a7cf360) → 20s (kover-100-coverage PR #31) →
-        // 60s (PR #36 first flake-fix attempt — UNCOMPLETED_COROUTINES error because
-        // runTest's own dispatchTimeoutMs is 60s default, so a 60s `eventually` ceiling
-        // collides with it). The PROPER fix is `runTest(timeout = 3.minutes)` to lift
-        // the outer ceiling, with `eventually` at 60s as the inner timeout. Local +
-        // warm CI clears in <500ms; `eventually` polls with backoff so a higher inner
-        // ceiling doesn't slow the happy path.
-        eventually(timeoutMs = 60_000, description = "work $id reaches SUCCEEDED") {
-            wm.getWorkInfoById(id)?.state == WorkInfo.State.SUCCEEDED
-        }
-        eventually(timeoutMs = 60_000, description = "persistence cleared of succeeded work $id") {
-            sharedPersistence.loadAll().none { it.id == id }
-        }
+        advanceUntilIdle() // run the worker job + the async persistence.delete to completion
+        assertEquals(WorkInfo.State.SUCCEEDED, wm.getWorkInfoById(id)?.state)
+        assertTrue(
+            sharedPersistence.loadAll().none { it.id == id },
+            "Succeeded work must be removed from persistence",
+        )
         wm.shutdown()
     }
 
