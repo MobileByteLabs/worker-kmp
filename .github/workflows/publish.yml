@@ -31,7 +31,7 @@ permissions:
 jobs:
   publish:
     name: Publish cmp-* modules
-    uses: MobileByteLabs/mbl-actionhub/.github/workflows/publish-kmp-library.yml@v1.6.1
+    uses: MobileByteLabs/mbl-actionhub/.github/workflows/publish-kmp-library.yml@v1.12.1
     with:
       module-pattern: 'cmp-'
       module: ${{ inputs.module || '' }}
@@ -53,7 +53,7 @@ jobs:
     # pattern) so the convention plugin in build-logic can apply it as a sibling. It's
     # NOT discoverable by the cmp-* pattern job above — needs its own explicit job using
     # module-path. Reference: kmp-product-flavors uses the same pattern.
-    uses: MobileByteLabs/mbl-actionhub/.github/workflows/publish-kmp-library.yml@v1.6.1
+    uses: MobileByteLabs/mbl-actionhub/.github/workflows/publish-kmp-library.yml@v1.12.1
     with:
       module-path: 'build-logic/worker-app-plugin'
       group-id: 'io.github.mobilebytelabs'
