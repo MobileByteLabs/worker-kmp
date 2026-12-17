@@ -62,7 +62,7 @@ private fun buildIdbHelper(dbName: String): dynamic = js(
             });
         });
     }
-};})(dbName)""",
+};})""",
 )(dbName)
 
 // Guard for private browsing / SSR / old browsers where indexedDB is unavailable.
