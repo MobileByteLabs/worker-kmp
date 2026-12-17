@@ -18,10 +18,18 @@ version = providers.gradleProperty("worker.version").get()
 kotlin {
     android {
         namespace = "io.github.mobilebytelabs.worker.compose"
-        compileSdk =
-            libs.versions.android.compileSdk
-                .get()
-                .toInt()
+        // Compose 1.13.0 androidx artifacts require compiling against API 37.1+ (AAR-metadata gate);
+        // the KMP android DSL has no compileSdkMinor property, so the minor is set via release(..){}.
+        compileSdk {
+            version =
+                release(
+                    libs.versions.android.compileSdk
+                        .get()
+                        .toInt(),
+                ) {
+                    minorApiLevel = 2
+                }
+        }
         minSdk =
             libs.versions.android.minSdk
                 .get()
