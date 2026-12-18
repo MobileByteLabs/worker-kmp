@@ -39,6 +39,15 @@ open annotation class io.github.mobilebytelabs.worker.app/WorkerKmpAppContent : 
     constructor <init>() // io.github.mobilebytelabs.worker.app/WorkerKmpAppContent.<init>|<init>(){}[0]
 }
 
+open annotation class io.github.mobilebytelabs.worker.app/WorkerKmpWorker : kotlin/Annotation { // io.github.mobilebytelabs.worker.app/WorkerKmpWorker|null[0]
+    constructor <init>(kotlin.reflect/KClass<*>, kotlin/Array<kotlin/String> = ...) // io.github.mobilebytelabs.worker.app/WorkerKmpWorker.<init>|<init>(kotlin.reflect.KClass<*>;kotlin.Array<kotlin.String>){}[0]
+
+    final val tags // io.github.mobilebytelabs.worker.app/WorkerKmpWorker.tags|{}tags[0]
+        final fun <get-tags>(): kotlin/Array<kotlin/String> // io.github.mobilebytelabs.worker.app/WorkerKmpWorker.tags.<get-tags>|<get-tags>(){}[0]
+    final val worker // io.github.mobilebytelabs.worker.app/WorkerKmpWorker.worker|{}worker[0]
+        final fun <get-worker>(): kotlin.reflect/KClass<*> // io.github.mobilebytelabs.worker.app/WorkerKmpWorker.worker.<get-worker>|<get-worker>(){}[0]
+}
+
 open annotation class io.github.mobilebytelabs.worker.app/WorkerKmpWorkers : kotlin/Annotation { // io.github.mobilebytelabs.worker.app/WorkerKmpWorkers|null[0]
     constructor <init>(kotlin/Array<kotlin.reflect/KClass<*>>) // io.github.mobilebytelabs.worker.app/WorkerKmpWorkers.<init>|<init>(kotlin.Array<kotlin.reflect.KClass<*>>){}[0]
 

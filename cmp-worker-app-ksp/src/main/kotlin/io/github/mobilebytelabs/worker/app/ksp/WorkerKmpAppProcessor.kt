@@ -9,6 +9,8 @@ import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSAnnotation
 import com.google.devtools.ksp.symbol.KSClassDeclaration
+import com.google.devtools.ksp.symbol.KSDeclaration
+import com.google.devtools.ksp.symbol.KSFile
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSTypeReference
@@ -48,6 +50,7 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
         const val WORKER_KMP_APP_CONTENT_FQN = "io.github.mobilebytelabs.worker.app.WorkerKmpAppContent"
         const val WORKER_KMP_WORKERS_FQN = "io.github.mobilebytelabs.worker.app.WorkerKmpWorkers"
         const val WORKER_KMP_FQN = "io.github.mobilebytelabs.worker.app.WorkerKmp"
+        const val WORKER_KMP_WORKER_FQN = "io.github.mobilebytelabs.worker.app.WorkerKmpWorker"
         const val WORKER_FOR_PLATFORMS_FQN = "io.github.mobilebytelabs.worker.app.WorkerForPlatforms"
         const val WORKER_CONTEXT_FQN = "io.github.mobilebytelabs.worker.WorkerContext"
         const val COROUTINE_WORKER_FQN = "io.github.mobilebytelabs.worker.CoroutineWorker"
@@ -69,10 +72,21 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
         // consumer module's compilation.
         val workerClasses = resolver.getSymbolsWithAnnotation(WORKER_KMP_FQN)
             .filterIsInstance<KSClassDeclaration>().toList()
+        // Cross-module tagged registration (v4.0.14): @WorkerKmpWorker(worker = K::class, tags = [...])
+        // placed at the aggregation site names a worker in another module AND its tags — the
+        // cross-module path @WorkerKmp (within-module) cannot reach. Each site may carry several
+        // (@Repeatable).
+        val workerEntrySites = resolver.getSymbolsWithAnnotation(WORKER_KMP_WORKER_FQN).toList()
 
         // Decide the integration shape (Shape 1 full-app vs Shape 2 workers-only, issue #51)
-        // purely from annotation counts — a class-level @WorkerKmp counts as a worker source.
-        val mode = ProcessingModeDecider.decide(appFns.size, contentFns.size, workersFns.size, workerClasses.size)
+        // purely from annotation counts. @WorkerKmpWorker sites are central-list worker sources,
+        // folded in with the @WorkerKmpWorkers function count; a class-level @WorkerKmp counts too.
+        val mode = ProcessingModeDecider.decide(
+            appFns.size,
+            contentFns.size,
+            workersFns.size + workerEntrySites.size,
+            workerClasses.size,
+        )
         when (mode) {
             ProcessingMode.NONE ->
                 // Nothing annotated yet (first round of multi-round processing, or consumer
@@ -127,11 +141,16 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
             val base = validateAndDescribeWorker(klass) ?: return@mapNotNull null
             base.copy(tags = readWorkerKmpTags(klass))
         }
-        // Union @WorkerKmpWorkers + @WorkerKmp, de-duped by FQN: a class registered by BOTH
-        // mechanisms is registered once (additive, not an error). Sorted by FQN for deterministic
-        // codegen output (D28).
-        val sortedWorkers = (aggregatedWorkers + selfRegisteredWorkers)
-            .distinctBy { it.fqn }
+        // Cross-module tagged entries (v4.0.14) — @WorkerKmpWorker(worker, tags) instances.
+        val entryWorkers = scanWorkerEntrySites(workerEntrySites)
+        // Union the three registration paths — @WorkerKmpWorkers (no tags) + @WorkerKmp (within-module
+        // tags) + @WorkerKmpWorker (cross-module tags) — de-duped by FQN. A worker registered via more
+        // than one path is registered ONCE with the UNION of its tags (all paths derive identical
+        // fqn/koinDeps/platformsFilter from the same class, so only tags vary). Sorted by FQN for
+        // deterministic codegen output (D28).
+        val sortedWorkers = (aggregatedWorkers + selfRegisteredWorkers + entryWorkers)
+            .groupBy { it.fqn }
+            .map { (_, defs) -> defs.first().copy(tags = defs.flatMap { it.tags }.distinct()) }
             .sortedBy { it.fqn }
 
         val model: CodegenModel
@@ -144,11 +163,12 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
             // site (deterministic: lexicographically-first when multiple sites exist).
             val packageName = (
                 workersFns.map { it.packageName.asString() } +
-                    workerClasses.map { it.packageName.asString() }
+                    workerClasses.map { it.packageName.asString() } +
+                    workerEntrySites.mapNotNull { it.sitePackage() }
                 )
                 .filter { it.isNotBlank() }
                 .minOrNull()
-                ?: return errorUnresolvable("@WorkerKmpWorkers / @WorkerKmp declaration package")
+                ?: return errorUnresolvable("@WorkerKmpWorkers / @WorkerKmp / @WorkerKmpWorker declaration package")
             model = CodegenModel(
                 title = "",
                 iosBundleId = "",
@@ -165,6 +185,7 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
             depFiles = buildList {
                 workersFns.forEach { it.containingFile?.let(::add) }
                 workerClasses.forEach { it.containingFile?.let(::add) }
+                workerEntrySites.forEach { it.siteFile()?.let(::add) }
             }
         } else {
             val appFn = appFns.first()
@@ -217,6 +238,7 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
                 contentFn.containingFile?.let { add(it) }
                 workersFns.forEach { it.containingFile?.let(::add) }
                 workerClasses.forEach { it.containingFile?.let(::add) }
+                workerEntrySites.forEach { it.siteFile()?.let(::add) }
             }
         }
         codeGenerator.createNewFile(
@@ -379,6 +401,46 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
             is Array<*> -> raw.mapNotNull { it as? String }
             else -> emptyList()
         }
+    }
+
+    /**
+     * Cross-module tagged registration (v4.0.14): extracts a [WorkerDef] per `@WorkerKmpWorker`
+     * annotation instance (`@Repeatable`) across all annotated sites, resolving the `worker`
+     * [KSType] to its class declaration (validated by the same contract as `@WorkerKmpWorkers`)
+     * and carrying the instance's `tags`.
+     */
+    private fun scanWorkerEntrySites(sites: List<KSAnnotated>): List<WorkerDef> {
+        val result = mutableListOf<WorkerDef>()
+        for (site in sites) {
+            for (ann in site.annotations) {
+                if (ann.shortName.asString() != "WorkerKmpWorker") continue
+                val workerType =
+                    ann.arguments.firstOrNull { it.name?.asString() == "worker" }?.value as? KSType ?: continue
+                val classDecl = workerType.declaration as? KSClassDeclaration ?: continue
+                val def = validateAndDescribeWorker(classDecl) ?: continue
+                val tags = when (val raw = ann.arguments.firstOrNull { it.name?.asString() == "tags" }?.value) {
+                    is List<*> -> raw.mapNotNull { it as? String }
+                    is Array<*> -> raw.mapNotNull { it as? String }
+                    else -> emptyList()
+                }
+                result += def.copy(tags = tags)
+            }
+        }
+        return result
+    }
+
+    /** Package of a `@WorkerKmpWorker` site (works for class / function / file targets). */
+    private fun KSAnnotated.sitePackage(): String? = when (this) {
+        is KSDeclaration -> packageName.asString()
+        is KSFile -> packageName.asString()
+        else -> null
+    }
+
+    /** Containing file of a `@WorkerKmpWorker` site (the file itself for a file-target). */
+    private fun KSAnnotated.siteFile(): KSFile? = when (this) {
+        is KSFile -> this
+        is KSDeclaration -> containingFile
+        else -> null
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────────
