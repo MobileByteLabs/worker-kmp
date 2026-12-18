@@ -104,10 +104,20 @@ internal object WorkerInitGenerator {
             }
         }.joinToString(separator = ",\n                ")
 
-        return """        register<${worker.fqn}> { ctx ->
+        val registerBlock = """        register<${worker.fqn}> { ctx ->
             ${worker.fqn}(
                 $argList,
             )
         }"""
+
+        // v4.0.13 — intrinsic @WorkerKmp(tags = [...]) recorded into the registry, keyed by the
+        // worker's simple name (matching the simpleName key used by `register<T>`). Enables
+        // WorkManager.enqueueAllByTag(tag, registry) / isAnyWorkActiveByTag(tag).
+        if (worker.tags.isEmpty()) return registerBlock
+        val tagsArg = worker.tags.joinToString(prefix = "setOf(", postfix = ")") { "\"${it.escapeForKotlin()}\"" }
+        return "$registerBlock\n        registerTags(\"${worker.simpleName.escapeForKotlin()}\", $tagsArg)"
     }
+
+    /** Escapes a string literal for safe emission inside generated Kotlin source. */
+    private fun String.escapeForKotlin(): String = replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
 }

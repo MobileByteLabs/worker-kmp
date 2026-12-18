@@ -27,6 +27,7 @@ import io.github.mobilebytelabs.worker.WorkerContext
 public class WorkerRegistry internal constructor() {
 
     private val factories: MutableMap<String, (WorkerContext) -> CoroutineWorker> = mutableMapOf()
+    private val workerTags: MutableMap<String, Set<String>> = mutableMapOf()
     private var locked: Boolean = false
 
     /**
@@ -50,6 +51,26 @@ public class WorkerRegistry internal constructor() {
         if (locked) throw WorkerRegistryAlreadyLoadedException(className)
         factories[className] = factory
     }
+
+    /**
+     * Records the intrinsic grouping [tags] for the worker keyed by [className] (same simple-name
+     * key as [register]). Emitted by the worker-app codegen for a class-level `@WorkerKmp(tags=[…])`
+     * (v4.0.13); consumed by [WorkManager.enqueueAllByTag] + [WorkManager.isAnyWorkActiveByTag].
+     * Registering an empty set is a no-op.
+     *
+     * @throws WorkerRegistryAlreadyLoadedException if invoked after the registry is locked.
+     */
+    public fun registerTags(className: String, tags: Set<String>) {
+        validateClassName(className)
+        if (locked) throw WorkerRegistryAlreadyLoadedException(className)
+        if (tags.isNotEmpty()) workerTags[className] = tags
+    }
+
+    /** The intrinsic tags registered for [className] (empty when none / unknown). */
+    public fun tagsFor(className: String): Set<String> = workerTags[className] ?: emptySet()
+
+    /** Every registered worker class-name carrying [tag] in its intrinsic tag set. */
+    public fun classNamesWithTag(tag: String): Set<String> = workerTags.filterValues { tag in it }.keys.toSet()
 
     /**
      * Resolve a worker by FQCN. Intended for platform actuals + Koin integration —

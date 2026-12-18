@@ -26,14 +26,18 @@ internal object ProcessingModeDecider {
      * Decide the processing mode from annotation counts.
      *
      * - No annotations at all → [ProcessingMode.NONE].
-     * - No `@WorkerKmpApp` and no `@WorkerKmpAppContent`, but ≥1 `@WorkerKmpWorkers`
-     *   → [ProcessingMode.WORKERS_ONLY] (Shape 2, issue #51).
+     * - No `@WorkerKmpApp` and no `@WorkerKmpAppContent`, but ≥1 worker source — either a
+     *   `@WorkerKmpWorkers` site ([workersCount]) OR a class-level `@WorkerKmp`
+     *   ([workerClassCount], self-registration added in v4.0.13) → [ProcessingMode.WORKERS_ONLY]
+     *   (Shape 2, issue #51).
      * - Anything else (any `@WorkerKmpApp` / `@WorkerKmpAppContent` present) →
      *   [ProcessingMode.APP], where the existing exactly-one-of-each contract is enforced.
+     *
+     * [workerClassCount] defaults to 0 so pre-self-registration call sites are unaffected.
      */
-    fun decide(appCount: Int, contentCount: Int, workersCount: Int): ProcessingMode = when {
-        appCount == 0 && contentCount == 0 && workersCount == 0 -> ProcessingMode.NONE
-        appCount == 0 && contentCount == 0 && workersCount > 0 -> ProcessingMode.WORKERS_ONLY
+    fun decide(appCount: Int, contentCount: Int, workersCount: Int, workerClassCount: Int = 0): ProcessingMode = when {
+        appCount == 0 && contentCount == 0 && workersCount == 0 && workerClassCount == 0 -> ProcessingMode.NONE
+        appCount == 0 && contentCount == 0 -> ProcessingMode.WORKERS_ONLY
         else -> ProcessingMode.APP
     }
 }

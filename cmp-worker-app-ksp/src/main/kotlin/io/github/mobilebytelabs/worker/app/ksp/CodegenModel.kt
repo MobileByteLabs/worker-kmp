@@ -74,6 +74,12 @@ public data class WorkerDef(
     val fqn: String,
     val koinDeps: List<DepType>,
     val platformsFilter: Set<String> = emptySet(),
+    /**
+     * Intrinsic grouping tags declared on a class-level `@WorkerKmp(tags = [...])` (v4.0.13).
+     * Empty for workers sourced from `@WorkerKmpWorkers` (that annotation has no tags argument).
+     * Recorded into the generated `WorkerRegistry` so callers can observe / bulk-enqueue by tag.
+     */
+    val tags: List<String> = emptyList(),
 )
 
 /**

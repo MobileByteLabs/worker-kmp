@@ -47,6 +47,7 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
         const val WORKER_KMP_APP_FQN = "io.github.mobilebytelabs.worker.app.WorkerKmpApp"
         const val WORKER_KMP_APP_CONTENT_FQN = "io.github.mobilebytelabs.worker.app.WorkerKmpAppContent"
         const val WORKER_KMP_WORKERS_FQN = "io.github.mobilebytelabs.worker.app.WorkerKmpWorkers"
+        const val WORKER_KMP_FQN = "io.github.mobilebytelabs.worker.app.WorkerKmp"
         const val WORKER_FOR_PLATFORMS_FQN = "io.github.mobilebytelabs.worker.app.WorkerForPlatforms"
         const val WORKER_CONTEXT_FQN = "io.github.mobilebytelabs.worker.WorkerContext"
         const val COROUTINE_WORKER_FQN = "io.github.mobilebytelabs.worker.CoroutineWorker"
@@ -63,10 +64,15 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
             .filterIsInstance<KSFunctionDeclaration>().toList()
         val workersFns = resolver.getSymbolsWithAnnotation(WORKER_KMP_WORKERS_FQN)
             .filterIsInstance<KSFunctionDeclaration>().toList()
+        // Class-level @WorkerKmp self-registration (v4.0.13): a worker registers itself by being
+        // annotated — no central @WorkerKmpWorkers list to maintain. Discovered anywhere in the
+        // consumer module's compilation.
+        val workerClasses = resolver.getSymbolsWithAnnotation(WORKER_KMP_FQN)
+            .filterIsInstance<KSClassDeclaration>().toList()
 
         // Decide the integration shape (Shape 1 full-app vs Shape 2 workers-only, issue #51)
-        // purely from annotation counts.
-        val mode = ProcessingModeDecider.decide(appFns.size, contentFns.size, workersFns.size)
+        // purely from annotation counts — a class-level @WorkerKmp counts as a worker source.
+        val mode = ProcessingModeDecider.decide(appFns.size, contentFns.size, workersFns.size, workerClasses.size)
         when (mode) {
             ProcessingMode.NONE ->
                 // Nothing annotated yet (first round of multi-round processing, or consumer
@@ -102,18 +108,31 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
         // D23 (within-module aggregation only per H2 audit finding) + D31 (optional per M1).
         // Shared by both shapes.
         val aggregatedWorkers = scanWorkerSites(workersFns, resolver)
-        val sortedWorkers = aggregatedWorkers.sortedBy { it.fqn }
-        // Detect duplicates after sorting (AC-46) — adjacent matches.
-        for (i in 1 until sortedWorkers.size) {
-            if (sortedWorkers[i].fqn == sortedWorkers[i - 1].fqn) {
+        // Detect duplicates WITHIN @WorkerKmpWorkers sites (AC-46) — a class listed twice across
+        // @WorkerKmpWorkers annotation sites is a user error.
+        val listSorted = aggregatedWorkers.sortedBy { it.fqn }
+        for (i in 1 until listSorted.size) {
+            if (listSorted[i].fqn == listSorted[i - 1].fqn) {
                 logger.error(
-                    "worker-kmp-app: duplicate worker registration for ${sortedWorkers[i].fqn} " +
+                    "worker-kmp-app: duplicate worker registration for ${listSorted[i].fqn} " +
                         "across multiple @WorkerKmpWorkers sites in the same module. " +
                         "Each worker class may appear only once across all annotation sites.",
                 )
                 return emptyList()
             }
         }
+        // Self-registered workers via class-level @WorkerKmp (v4.0.13), validated by the same
+        // contract as @WorkerKmpWorkers entries, carrying the annotation's intrinsic `tags`.
+        val selfRegisteredWorkers = workerClasses.mapNotNull { klass ->
+            val base = validateAndDescribeWorker(klass) ?: return@mapNotNull null
+            base.copy(tags = readWorkerKmpTags(klass))
+        }
+        // Union @WorkerKmpWorkers + @WorkerKmp, de-duped by FQN: a class registered by BOTH
+        // mechanisms is registered once (additive, not an error). Sorted by FQN for deterministic
+        // codegen output (D28).
+        val sortedWorkers = (aggregatedWorkers + selfRegisteredWorkers)
+            .distinctBy { it.fqn }
+            .sortedBy { it.fqn }
 
         val model: CodegenModel
         val depFiles: List<com.google.devtools.ksp.symbol.KSFile>
@@ -123,11 +142,13 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
             // there is no identity/launcher data; emit ONLY the worker registry + install
             // shim. The output package is derived from the @WorkerKmpWorkers declaration
             // site (deterministic: lexicographically-first when multiple sites exist).
-            val packageName = workersFns
-                .map { it.packageName.asString() }
+            val packageName = (
+                workersFns.map { it.packageName.asString() } +
+                    workerClasses.map { it.packageName.asString() }
+                )
                 .filter { it.isNotBlank() }
                 .minOrNull()
-                ?: return errorUnresolvable("@WorkerKmpWorkers declaration package")
+                ?: return errorUnresolvable("@WorkerKmpWorkers / @WorkerKmp declaration package")
             model = CodegenModel(
                 title = "",
                 iosBundleId = "",
@@ -141,7 +162,10 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
                 workers = sortedWorkers,
                 appGeneration = false,
             )
-            depFiles = buildList { workersFns.forEach { it.containingFile?.let(::add) } }
+            depFiles = buildList {
+                workersFns.forEach { it.containingFile?.let(::add) }
+                workerClasses.forEach { it.containingFile?.let(::add) }
+            }
         } else {
             val appFn = appFns.first()
             val contentFn = contentFns.first()
@@ -192,6 +216,7 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
                 appFn.containingFile?.let { add(it) }
                 contentFn.containingFile?.let { add(it) }
                 workersFns.forEach { it.containingFile?.let(::add) }
+                workerClasses.forEach { it.containingFile?.let(::add) }
             }
         }
         codeGenerator.createNewFile(
@@ -345,6 +370,16 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
     }
 
     private fun resolveTypeFqn(ref: KSTypeReference): String? = ref.resolve().declaration.qualifiedName?.asString()
+
+    /** Reads the `tags` array argument from the class-level `@WorkerKmp` annotation (empty if absent). */
+    private fun readWorkerKmpTags(klass: KSClassDeclaration): List<String> {
+        val ann = klass.annotations.firstOrNull { it.shortName.asString() == "WorkerKmp" } ?: return emptyList()
+        return when (val raw = ann.arguments.firstOrNull { it.name?.asString() == "tags" }?.value) {
+            is List<*> -> raw.mapNotNull { it as? String }
+            is Array<*> -> raw.mapNotNull { it as? String }
+            else -> emptyList()
+        }
+    }
 
     // ── Helpers ───────────────────────────────────────────────────────────────────
 
