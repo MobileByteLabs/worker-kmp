@@ -127,20 +127,33 @@ class ConfigCacheCompatTest {
     }
 
     @Test
-    fun `codegen task reuses the configuration cache on a second run`() {
+    fun `codegen tasks reuse the configuration cache on a second run`() {
         setUpFixture()
-        val task = "workerKmpAppCodegenAutoShim"
+        // Exercise the Web + Desktop + AutoShim codegen task TYPES together — these are the ones
+        // added / reworked during the 4.0.9–4.0.12 web-parity work. A
+        // `notCompatibleWithConfigurationCache` opt-out (or a Project capture) on ANY of them
+        // discards the WHOLE build's cache, so one run covers all three. All 5 codegen tasks are
+        // registered unconditionally (independent of the consumer's target matrix — see
+        // WorkerKmpAppPlugin), so a `jvm()`-only fixture still instantiates every task type.
+        // Previously this guard ran only `workerKmpAppCodegenAutoShim`, so a regression in the
+        // Web/Desktop task types could have slipped through (the gap flagged in CSS-…-4-35).
+        val tasks = arrayOf(
+            "workerKmpAppCodegenWeb",
+            "workerKmpAppCodegenDesktop",
+            "workerKmpAppCodegenAutoShim",
+        )
 
         // Run 1 — primes the configuration cache (or discards it if a task is incompatible).
-        val first = runner(task, "--configuration-cache", "--stacktrace").build()
+        val first = runner(*tasks, "--configuration-cache", "--stacktrace").build()
 
         // Run 2 — must REUSE the cache. A `notCompatibleWithConfigurationCache` task poisons it.
-        val second = runner(task, "--configuration-cache", "--stacktrace").build()
+        val second = runner(*tasks, "--configuration-cache", "--stacktrace").build()
         val out = second.output
 
         assertFalse(
             out.contains("Configuration cache entry discarded") ||
                 out.contains("discarded because incompatible task") ||
+                out.contains("incompatible tasks were found") ||
                 out.contains("cannot serialize object of type 'org.gradle.api.internal.project.DefaultProject'"),
             "configuration cache was discarded by a codegen task (Project capture / incompatible opt-out):\n$out",
         )
