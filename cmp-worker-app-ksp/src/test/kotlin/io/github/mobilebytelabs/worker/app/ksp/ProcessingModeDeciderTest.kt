@@ -36,6 +36,40 @@ class ProcessingModeDeciderTest {
     }
 
     @Test
+    fun `only class-level WorkerKmp is the workers-only shape (self-registration, v4_0_13)`() {
+        // A consumer that writes only @WorkerKmp-annotated worker classes (no central
+        // @WorkerKmpWorkers list, no @WorkerKmpApp) is still Shape 2 — emit the registry only.
+        assertEquals(
+            ProcessingMode.WORKERS_ONLY,
+            ProcessingModeDecider.decide(appCount = 0, contentCount = 0, workersCount = 0, workerClassCount = 1),
+        )
+    }
+
+    @Test
+    fun `class-level WorkerKmp mixed with WorkerKmpWorkers is workers-only`() {
+        assertEquals(
+            ProcessingMode.WORKERS_ONLY,
+            ProcessingModeDecider.decide(appCount = 0, contentCount = 0, workersCount = 2, workerClassCount = 3),
+        )
+    }
+
+    @Test
+    fun `truly nothing annotated (incl no class-level WorkerKmp) is still a no-op`() {
+        assertEquals(
+            ProcessingMode.NONE,
+            ProcessingModeDecider.decide(appCount = 0, contentCount = 0, workersCount = 0, workerClassCount = 0),
+        )
+    }
+
+    @Test
+    fun `class-level WorkerKmp alongside an app is the app shape`() {
+        assertEquals(
+            ProcessingMode.APP,
+            ProcessingModeDecider.decide(appCount = 1, contentCount = 1, workersCount = 0, workerClassCount = 2),
+        )
+    }
+
+    @Test
     fun `WorkerKmpApp present is the app shape`() {
         assertEquals(
             ProcessingMode.APP,

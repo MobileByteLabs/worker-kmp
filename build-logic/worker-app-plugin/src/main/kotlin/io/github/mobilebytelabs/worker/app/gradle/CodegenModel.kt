@@ -40,6 +40,8 @@ internal data class WorkerDef(
     val fqn: String,
     val koinDeps: List<DepType>,
     val platformsFilter: Set<String> = emptySet(),
+    /** Intrinsic grouping tags from a class-level `@WorkerKmp(tags = [...])` (v4.0.13); empty otherwise. */
+    val tags: List<String> = emptyList(),
 ) {
     val simpleName: String get() = fqn.substringAfterLast('.')
 
