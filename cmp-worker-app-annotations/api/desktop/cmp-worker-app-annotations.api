@@ -27,6 +27,15 @@ public abstract interface annotation class io/github/mobilebytelabs/worker/app/W
 public abstract interface annotation class io/github/mobilebytelabs/worker/app/WorkerKmpAppContent : java/lang/annotation/Annotation {
 }
 
+public abstract interface annotation class io/github/mobilebytelabs/worker/app/WorkerKmpWorker : java/lang/annotation/Annotation {
+	public abstract fun tags ()[Ljava/lang/String;
+	public abstract fun worker ()Ljava/lang/Class;
+}
+
+public abstract interface annotation class io/github/mobilebytelabs/worker/app/WorkerKmpWorker$Container : java/lang/annotation/Annotation {
+	public abstract fun value ()[Lio/github/mobilebytelabs/worker/app/WorkerKmpWorker;
+}
+
 public abstract interface annotation class io/github/mobilebytelabs/worker/app/WorkerKmpWorkers : java/lang/annotation/Annotation {
 	public abstract fun workers ()[Ljava/lang/Class;
 }

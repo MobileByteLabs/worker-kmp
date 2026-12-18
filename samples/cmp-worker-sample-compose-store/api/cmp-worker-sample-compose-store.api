@@ -74,6 +74,12 @@ public final class io/github/mobilebytelabs/worker/sample/composestore/workers/A
 	public synthetic fun mapOutputToWorkData (Ljava/lang/Object;)Lio/github/mobilebytelabs/worker/WorkData;
 }
 
+public final class io/github/mobilebytelabs/worker/sample/composestore/workers/CentralSyncWorker : io/github/mobilebytelabs/worker/CoroutineWorker {
+	public static final field $stable I
+	public fun <init> (Lio/github/mobilebytelabs/worker/WorkerContext;)V
+	public fun doWork (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class io/github/mobilebytelabs/worker/sample/composestore/workers/HeartbeatWorker : io/github/mobilebytelabs/worker/CoroutineWorker {
 	public static final field $stable I
 	public fun <init> (Lio/github/mobilebytelabs/worker/WorkerContext;)V
