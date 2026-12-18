@@ -122,6 +122,17 @@ internal fun Project.configureKoverRootReports() = koverGradle {
                     "*WorkInfoCardKt*",
                     "*WorkMonitorScreenKt*",
                     "*WorkProgressIndicatorKt*",
+                    // WorkInfoExt.kt is a @Composable file (collectWorkInfoByIdAsState +
+                    // collectWorkInfosByTagAsState are @Composable state-collectors, not
+                    // line-testable on JVM). It was the ONE composable file-class still
+                    // relying solely on the annotatedBy(Composable) filter, which Kover
+                    // 0.9.8 applies non-deterministically in the ROOT aggregate koverVerify
+                    // (its file-class + nested `$collectWorkInfoByIdAsState$1$1` lambda
+                    // flake in/out of the count → the gate failed at a *different* percentage
+                    // each run while the HTML report stayed 100%). Explicit exclusion matches
+                    // the eight sibling composables above and makes the root verify agree
+                    // with the report deterministically.
+                    "*WorkInfoExtKt*",
                     // ForegroundWorker.jvm.kt contains AWT/SystemTray code that is only
                     // reachable on GUI (non-headless) JVMs. On Linux CI runners,
                     // SystemTray.isSupported() returns false, leaving the tray-branch and
