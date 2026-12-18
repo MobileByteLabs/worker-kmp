@@ -12,6 +12,10 @@ public abstract interface annotation class io/github/mobilebytelabs/worker/app/W
 	public abstract fun platforms ()[Lio/github/mobilebytelabs/worker/app/Platform;
 }
 
+public abstract interface annotation class io/github/mobilebytelabs/worker/app/WorkerKmp : java/lang/annotation/Annotation {
+	public abstract fun tags ()[Ljava/lang/String;
+}
+
 public abstract interface annotation class io/github/mobilebytelabs/worker/app/WorkerKmpApp : java/lang/annotation/Annotation {
 	public abstract fun androidApplicationId ()Ljava/lang/String;
 	public abstract fun androidPermissions ()[Ljava/lang/String;

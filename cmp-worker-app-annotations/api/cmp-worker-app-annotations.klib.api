@@ -13,6 +13,13 @@ open annotation class io.github.mobilebytelabs.worker.app/WorkerForPlatforms : k
         final fun <get-platforms>(): kotlin/Array<io.github.mobilebytelabs.worker.app/Platform> // io.github.mobilebytelabs.worker.app/WorkerForPlatforms.platforms.<get-platforms>|<get-platforms>(){}[0]
 }
 
+open annotation class io.github.mobilebytelabs.worker.app/WorkerKmp : kotlin/Annotation { // io.github.mobilebytelabs.worker.app/WorkerKmp|null[0]
+    constructor <init>(kotlin/Array<kotlin/String> = ...) // io.github.mobilebytelabs.worker.app/WorkerKmp.<init>|<init>(kotlin.Array<kotlin.String>){}[0]
+
+    final val tags // io.github.mobilebytelabs.worker.app/WorkerKmp.tags|{}tags[0]
+        final fun <get-tags>(): kotlin/Array<kotlin/String> // io.github.mobilebytelabs.worker.app/WorkerKmp.tags.<get-tags>|<get-tags>(){}[0]
+}
+
 open annotation class io.github.mobilebytelabs.worker.app/WorkerKmpApp : kotlin/Annotation { // io.github.mobilebytelabs.worker.app/WorkerKmpApp|null[0]
     constructor <init>(kotlin/String, kotlin/String, kotlin/String = ..., kotlin/String = ..., kotlin/Array<kotlin/String> = ...) // io.github.mobilebytelabs.worker.app/WorkerKmpApp.<init>|<init>(kotlin.String;kotlin.String;kotlin.String;kotlin.String;kotlin.Array<kotlin.String>){}[0]
 

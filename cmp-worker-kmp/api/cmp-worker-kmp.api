@@ -449,6 +449,12 @@ public abstract interface class io/github/mobilebytelabs/worker/WorkManagerFacto
 	public abstract fun create (Lio/github/mobilebytelabs/worker/config/WorkerConfig;Lio/github/mobilebytelabs/worker/registry/WorkerRegistry;)Lio/github/mobilebytelabs/worker/WorkManager;
 }
 
+public final class io/github/mobilebytelabs/worker/WorkManagerTagExtensionsKt {
+	public static final fun enqueueAllByTag (Lio/github/mobilebytelabs/worker/WorkManager;Ljava/lang/String;Lio/github/mobilebytelabs/worker/registry/WorkerRegistry;Lio/github/mobilebytelabs/worker/ExistingWorkPolicy;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun enqueueAllByTag$default (Lio/github/mobilebytelabs/worker/WorkManager;Ljava/lang/String;Lio/github/mobilebytelabs/worker/registry/WorkerRegistry;Lio/github/mobilebytelabs/worker/ExistingWorkPolicy;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun isAnyWorkActiveByTag (Lio/github/mobilebytelabs/worker/WorkManager;Ljava/lang/String;)Lkotlinx/coroutines/flow/Flow;
+}
+
 public abstract interface class io/github/mobilebytelabs/worker/WorkObserver {
 	public abstract fun onEvent (Lio/github/mobilebytelabs/worker/WorkEvent;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
@@ -707,10 +713,13 @@ public final class io/github/mobilebytelabs/worker/observer/LoggingWorkObserver 
 }
 
 public final class io/github/mobilebytelabs/worker/registry/WorkerRegistry {
+	public final fun classNamesWithTag (Ljava/lang/String;)Ljava/util/Set;
 	public final fun create (Ljava/lang/String;Lio/github/mobilebytelabs/worker/WorkerContext;)Lio/github/mobilebytelabs/worker/CoroutineWorker;
 	public final fun lock ()V
 	public final fun register (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public final fun registerTags (Ljava/lang/String;Ljava/util/Set;)V
 	public final fun registeredClassNames ()Ljava/util/Set;
+	public final fun tagsFor (Ljava/lang/String;)Ljava/util/Set;
 }
 
 public final class io/github/mobilebytelabs/worker/registry/WorkerRegistryAlreadyLoadedException : java/lang/IllegalStateException {

@@ -78,6 +78,21 @@ internal fun Project.configureKoverRootReports() = koverGradle {
                     "*_jsKt",
                     "*_wasmJsKt",
                     "*_androidKt",
+                    // Kover 0.9.8 applies the `packages(...)` + `annotatedBy(...)` filters
+                    // NON-DETERMINISTICALLY in the ROOT aggregate `koverVerify` (it has flaked at
+                    // 94.088% / 95.402% / 92.857% across unrelated PRs while the HTML report held
+                    // 100%). The `classes(...)` filter IS applied reliably, so mirror the platform
+                    // + generated package excludes below as class-FQN globs. This makes the root
+                    // verify agree with the report deterministically — these packages hold
+                    // platform actuals / generated code already excluded by `packages(...)`, so
+                    // the mirror only removes already-excluded classes from the verify denominator.
+                    "*.android.*",
+                    "*.ios.*",
+                    "*.jvm.*",
+                    "*.js.*",
+                    "*.wasmJs.*",
+                    "*.generated.*",
+                    "*.ksp.*",
                     // `PlatformContext` is `expect class` in commonMain with NO
                     // body. KMP emits a 0-byte stub class on each target;
                     // since there is nothing to execute, line coverage shows
