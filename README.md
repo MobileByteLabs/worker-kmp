@@ -7,7 +7,7 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-Multiplatform-7f52ff.svg)](https://kotlinlang.org/docs/multiplatform.html)
 [![Compose Multiplatform](https://img.shields.io/badge/Compose-Multiplatform-4285f4.svg)](https://www.jetbrains.com/lp/compose-multiplatform/)
 [![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen.svg)](docs/getting-started/coverage.md)
-[![Test Coverage CI](https://github.com/MobileByteLabs/worker-kmp/actions/workflows/test-coverage.yml/badge.svg?branch=development)](https://github.com/MobileByteLabs/worker-kmp/actions/workflows/test-coverage.yml)
+[![CI](https://github.com/MobileByteLabs/worker-kmp/actions/workflows/gradle.yml/badge.svg?branch=development)](https://github.com/MobileByteLabs/worker-kmp/actions/workflows/gradle.yml)
 [![Parity audit](https://github.com/MobileByteLabs/worker-kmp/actions/workflows/parity-audit.yml/badge.svg?branch=development)](docs/operations/cross-platform-parity-audit.md)
 
 ## Out-of-box platform support
@@ -17,9 +17,11 @@
 | **Android** (API 21+) | `androidx.work.WorkManager` + `JobScheduler` | ✓ |
 | **iOS** (13+) | `BGTaskScheduler` (+ ContinuedProcessing on iOS 17+) | ✓ |
 | **Desktop** (JVM 11+) | OS-scheduler daemon (Windows / macOS / Linux) | ✓ |
-| **Web** (browsers) | Service Worker + Web Push (Chrome/Firefox/Safari 16.4+/Edge) | ✓ |
+| **Web** (browsers) | Service Worker + Web Push (Chrome/Firefox/Safari 16.4+/Edge); IndexedDB-persisted work queue (JS + Kotlin/Wasm) | ✓ |
 
 No per-platform consumer init code. Same `WorkManager` API everywhere.
+
+On **Web**, scheduled-work metadata (id / state / tags / run-attempts) persists across page reloads via IndexedDB on **both** the JS and Kotlin/Wasm targets, work re-evaluates on network reconnect, and the Service-Worker Background-Sync bridge is wired on both — see [Web platform support](docs/platform-support/web.md).
 
 ## Quick start
 
