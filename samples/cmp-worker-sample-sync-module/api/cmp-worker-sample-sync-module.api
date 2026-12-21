@@ -1,0 +1,14 @@
+public final class io/github/mobilebytelabs/worker/sample/syncmodule/CustomModuleWorker : io/github/mobilebytelabs/worker/CoroutineWorker {
+	public fun <init> (Lio/github/mobilebytelabs/worker/WorkerContext;)V
+	public fun doWork (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/github/mobilebytelabs/worker/sample/syncmodule/ModuleSyncWorker : io/github/mobilebytelabs/worker/CoroutineWorker {
+	public fun <init> (Lio/github/mobilebytelabs/worker/WorkerContext;)V
+	public fun doWork (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface annotation class io/github/mobilebytelabs/worker/sample/syncmodule/ModuleWorker : java/lang/annotation/Annotation {
+	public abstract fun tags ()[Ljava/lang/String;
+}
+

@@ -1,0 +1,26 @@
+// Klib ABI Dump
+// Targets: [iosArm64, iosSimulatorArm64, wasmJs]
+// Rendering settings:
+// - Signature version: 2
+// - Show manifest properties: true
+// - Show declarations: true
+
+// Library unique name: <io.github.mobilebytelabs:cmp-worker-sample-sync-module>
+open annotation class io.github.mobilebytelabs.worker.sample.syncmodule/ModuleWorker : kotlin/Annotation { // io.github.mobilebytelabs.worker.sample.syncmodule/ModuleWorker|null[0]
+    constructor <init>(kotlin/Array<kotlin/String> = ...) // io.github.mobilebytelabs.worker.sample.syncmodule/ModuleWorker.<init>|<init>(kotlin.Array<kotlin.String>){}[0]
+
+    final val tags // io.github.mobilebytelabs.worker.sample.syncmodule/ModuleWorker.tags|{}tags[0]
+        final fun <get-tags>(): kotlin/Array<kotlin/String> // io.github.mobilebytelabs.worker.sample.syncmodule/ModuleWorker.tags.<get-tags>|<get-tags>(){}[0]
+}
+
+final class io.github.mobilebytelabs.worker.sample.syncmodule/CustomModuleWorker : io.github.mobilebytelabs.worker/CoroutineWorker { // io.github.mobilebytelabs.worker.sample.syncmodule/CustomModuleWorker|null[0]
+    constructor <init>(io.github.mobilebytelabs.worker/WorkerContext) // io.github.mobilebytelabs.worker.sample.syncmodule/CustomModuleWorker.<init>|<init>(io.github.mobilebytelabs.worker.WorkerContext){}[0]
+
+    final suspend fun doWork(): io.github.mobilebytelabs.worker/WorkResult // io.github.mobilebytelabs.worker.sample.syncmodule/CustomModuleWorker.doWork|doWork(){}[0]
+}
+
+final class io.github.mobilebytelabs.worker.sample.syncmodule/ModuleSyncWorker : io.github.mobilebytelabs.worker/CoroutineWorker { // io.github.mobilebytelabs.worker.sample.syncmodule/ModuleSyncWorker|null[0]
+    constructor <init>(io.github.mobilebytelabs.worker/WorkerContext) // io.github.mobilebytelabs.worker.sample.syncmodule/ModuleSyncWorker.<init>|<init>(io.github.mobilebytelabs.worker.WorkerContext){}[0]
+
+    final suspend fun doWork(): io.github.mobilebytelabs.worker/WorkResult // io.github.mobilebytelabs.worker.sample.syncmodule/ModuleSyncWorker.doWork|doWork(){}[0]
+}

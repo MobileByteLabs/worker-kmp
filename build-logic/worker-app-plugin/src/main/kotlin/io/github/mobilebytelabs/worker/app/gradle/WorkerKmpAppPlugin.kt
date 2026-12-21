@@ -3,6 +3,7 @@ package io.github.mobilebytelabs.worker.app.gradle
 import org.gradle.api.NamedDomainObjectCollection
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.artifacts.ProjectDependency
 import org.gradle.api.tasks.SourceSet
 import org.gradle.kotlin.dsl.register
 import java.io.File
@@ -78,6 +79,26 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
             webGenerator.convention(true)
             xcodegenPath.convention("xcodegen")
             wasmJsBundleName.convention(project.name)
+            // `workerAnnotations` is purely ADDITIVE — the built-in @WorkerKmp is always unioned in
+            // below (NOT via convention(), because SetProperty.add() would drop the convention and
+            // lose the built-in). Consumers add their own FQNs via
+            // `workerKmpApp { workerAnnotations.add("…") }` (v4.0.15).
+        }
+
+        // The effective recognized annotation FQNs = the built-in + the consumer's additions.
+        fun effectiveAnnotationFqns(): Set<String> =
+            setOf(WORKER_KMP_ANNOTATION_FQN) + ext.workerAnnotations.getOrElse(emptySet())
+        // Simple names (for the cross-module source scan) — always includes the built-in @WorkerKmp.
+        val workerAnnotationSimpleNamesProvider = providers.provider {
+            effectiveAnnotationFqns().map { it.substringAfterLast('.') }.toSet()
+        }
+        // Within-module extensibility: hand the processor the effective annotation FQNs as a KSP
+        // option. afterEvaluate so a consumer's `workerKmpApp { workerAnnotations.add(…) }` is seen.
+        afterEvaluate {
+            runCatching {
+                extensions.getByType(com.google.devtools.ksp.gradle.KspExtension::class.java)
+                    .arg("worker.annotations", effectiveAnnotationFqns().joinToString(","))
+            }
         }
 
         // Generated dirs root — wired into source sets below so generated files
@@ -112,6 +133,42 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
         // once at config time (was computed at execution via the Project before).
         val desktopSourceSetName = if (kotlinSourceSetExists("desktopMain")) "desktopMain" else "jvmMain"
 
+        // ── Cross-module @WorkerKmp aggregation (v4.0.15) ──────────────────────────
+        // A worker that self-registers with @WorkerKmp in its OWN module (e.g. core/sync) is
+        // invisible to this module's KSP. Resolve the dependency-closure `commonMain` source roots
+        // at CONFIG time (serializable List<File> → CC-safe) and feed them to the codegen tasks,
+        // which scan them at execution and merge any @WorkerKmp workers into the registry. Mirrors
+        // the feature-destination aggregator's Gradle-scan approach (KSP cross-module resolves 0 in
+        // the commonMain metadata pass). Self is excluded — KSP already covers this module.
+        val selfPath = path
+        // Computed LAZILY via a provider — the dependency-closure walk must run AFTER the consumer's
+        // build script body (its `dependencies {}` block) has been evaluated, not at plugin-apply
+        // time when no project dependency is declared yet. The provider is queried at task-input
+        // snapshot / config-cache store time (post-evaluation), so the project deps are present, and
+        // the resulting serializable List<File> is CC-safe.
+        val crossModuleWorkerDirsProvider = target.provider {
+            buildList {
+                val visited = mutableSetOf<String>()
+                val dirs = linkedSetOf<File>()
+                fun visit(p: Project) {
+                    if (!visited.add(p.path)) return
+                    if (p.path != selfPath) {
+                        val src = File(p.projectDir, "src/commonMain/kotlin")
+                        if (src.isDirectory) dirs.add(src)
+                    }
+                    p.configurations
+                        .matching { c -> c.name.endsWith("Implementation") || c.name.endsWith("Api") }
+                        .forEach { cfg ->
+                            cfg.dependencies.withType(ProjectDependency::class.java).forEach { dep ->
+                                runCatching { rootProject.project(dep.path) }.getOrNull()?.let { visit(it) }
+                            }
+                        }
+                }
+                visit(target)
+                addAll(dirs)
+            }
+        }
+
         // ── Codegen tasks ──────────────────────────────────────────────────────
         // KSP processor must run before any codegen reads codegen-model.json.
         // The metadata variant runs on commonMain so annotations are processed once
@@ -124,6 +181,8 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
             description = "Codegens Android Application + Activity + AndroidManifest.xml"
             dependsOn(kspTask)
             codegenModel.from(modelCandidateFiles)
+            crossModuleWorkerSources.from(crossModuleWorkerDirsProvider)
+            workerAnnotationSimpleNames.set(workerAnnotationSimpleNamesProvider)
             sourceSetDirs.from(target.findKotlinSrcDirs("androidMain"))
             generatedRoot.set(generatedRootDir)
             projectPath.set(consumerProjectPath)
@@ -135,6 +194,8 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
             description = "Codegens jvmMain/desktopMain fun main()"
             dependsOn(kspTask)
             codegenModel.from(modelCandidateFiles)
+            crossModuleWorkerSources.from(crossModuleWorkerDirsProvider)
+            workerAnnotationSimpleNames.set(workerAnnotationSimpleNamesProvider)
             sourceSetDirs.from(target.findKotlinSrcDirs(desktopSourceSetName))
             generatedRoot.set(generatedRootDir)
             projectPath.set(consumerProjectPath)
@@ -147,6 +208,8 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
             description = "Codegens iosMain MainViewController + iosApp xcodegen spec + Swift wrappers"
             dependsOn(kspTask)
             codegenModel.from(modelCandidateFiles)
+            crossModuleWorkerSources.from(crossModuleWorkerDirsProvider)
+            workerAnnotationSimpleNames.set(workerAnnotationSimpleNamesProvider)
             sourceSetDirs.from(target.findKotlinSrcDirs("iosMain"))
             generatedRoot.set(generatedRootDir)
             projectPath.set(consumerProjectPath)
@@ -159,6 +222,8 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
             description = "Codegens wasmJsMain fun main() + resources/index.html"
             dependsOn(kspTask)
             codegenModel.from(modelCandidateFiles)
+            crossModuleWorkerSources.from(crossModuleWorkerDirsProvider)
+            workerAnnotationSimpleNames.set(workerAnnotationSimpleNamesProvider)
             sourceSetDirs.from(target.findKotlinSrcDirs("wasmJsMain"))
             generatedRoot.set(generatedRootDir)
             projectPath.set(consumerProjectPath)
@@ -175,6 +240,8 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
             description = "Codegens commonMain WorkerKmpAuto.kt (expect) + 4 platform actuals"
             dependsOn(kspTask)
             codegenModel.from(modelCandidateFiles)
+            crossModuleWorkerSources.from(crossModuleWorkerDirsProvider)
+            workerAnnotationSimpleNames.set(workerAnnotationSimpleNamesProvider)
             generatedRoot.set(generatedRootDir)
             projectPath.set(consumerProjectPath)
             projectRootDir.set(consumerProjectDir)
@@ -242,6 +309,8 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
             description = "Materializes iosApp.xcodeproj via xcodegen (depends on $TASK_IOS)"
             dependsOn(TASK_IOS)
             codegenModel.from(modelCandidateFiles)
+            crossModuleWorkerSources.from(crossModuleWorkerDirsProvider)
+            workerAnnotationSimpleNames.set(workerAnnotationSimpleNamesProvider)
             generatedRoot.set(generatedRootDir)
             projectPath.set(consumerProjectPath)
             projectRootDir.set(consumerProjectDir)
@@ -313,6 +382,7 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
 
     private companion object {
         const val EXT_NAME = "workerKmpApp"
+        const val WORKER_KMP_ANNOTATION_FQN = "io.github.mobilebytelabs.worker.app.WorkerKmp"
         const val TASK_GROUP = "worker-kmp-app"
         const val TASK_ANDROID = "workerKmpAppCodegenAndroid"
         const val TASK_DESKTOP = "workerKmpAppCodegenDesktop"

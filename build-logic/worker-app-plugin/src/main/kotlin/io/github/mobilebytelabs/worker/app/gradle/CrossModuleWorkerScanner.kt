@@ -1,0 +1,274 @@
+package io.github.mobilebytelabs.worker.app.gradle
+
+import java.io.File
+
+/**
+ * Cross-module worker aggregation (v4.0.15).
+ *
+ * Class-level worker self-registration (`@WorkerKmp`, and any consumer-registered worker annotation)
+ * is WITHIN-MODULE in KSP — `getSymbolsWithAnnotation` is source-scoped to the compilation that runs
+ * the processor. A worker that lives in its OWN module (e.g. `core/sync`) therefore cannot
+ * self-register at the aggregation module that runs the worker-app KSP, and KSP's cross-module
+ * `getDeclarationsFromPackage` is not a fix (it resolves 0 declarations in the commonMain metadata
+ * pass — proven in the sibling `FeatureAggregateConventionPlugin`, 2026-09-13 — and would force an
+ * expect/actual across every target).
+ *
+ * So aggregation is done the same way the feature-destination aggregate is: a configuration-time
+ * Gradle source scan of the dependency modules' `commonMain`. Each class annotated with one of the
+ * [configured worker annotations][WorkerKmpAppExtension.workerAnnotations] becomes a [WorkerDef]
+ * merged into the codegen model, so the existing `WorkerInitGenerator` emits its `register<…>` +
+ * `registerTags(…)` into the single `WorkerRegistry` — no central edit.
+ *
+ * Extensible: the recognized annotation SIMPLE NAMES are supplied by the caller (derived from the
+ * consumer-configured FQNs), so a fork's own `@MyAppWorker` aggregates exactly like the built-in
+ * `@WorkerKmp`.
+ *
+ * The parse is a small hand-written scanner (NOT a single regex) so it is robust to nested parens in
+ * the constructor — `@Named("db")` parameters, default values that call functions, generic `<…>`
+ * type arguments — which a `[^)]*` capture would truncate. The generated registration needs only
+ * each Koin-injected parameter's NAME + optional `@Named` qualifier (the generator emits
+ * `paramName = getKoin().get(...)`, type-inferred at the call site) — never the dependency's resolved
+ * type — so a source scan is sufficient; [DepType.fqn] is left blank for scanned deps (unused by codegen).
+ */
+internal object CrossModuleWorkerScanner {
+
+    /**
+     * Scans [sourceDirs] (each a module's `commonMain/kotlin`) for classes annotated with any of
+     * [annotationSimpleNames] (e.g. `["WorkerKmp", "MyAppWorker"]`).
+     */
+    fun scan(sourceDirs: Collection<File>, annotationSimpleNames: Set<String>): List<WorkerDef> {
+        if (annotationSimpleNames.isEmpty()) return emptyList()
+        // Longest-first so a prefix name (e.g. "WorkerKmp") never shadows a longer configured one.
+        val names = annotationSimpleNames.sortedByDescending { it.length }
+        return sourceDirs.asSequence()
+            .filter { it.isDirectory }
+            .flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" } }
+            .sortedBy { it.path }
+            .flatMap { parseFile(it.readText(), names) }
+            .toList()
+    }
+
+    private fun parseFile(text: String, names: List<String>): List<WorkerDef> {
+        if (names.none { text.contains("@$it") }) return emptyList()
+        val pkg = PACKAGE_RX.find(text)?.groupValues?.get(1) ?: return emptyList()
+        val result = mutableListOf<WorkerDef>()
+        var i = 0
+        while (i < text.length) {
+            val at = text.indexOf('@', i)
+            if (at < 0) break
+            val name = matchAnnotationName(text, at + 1, names)
+            if (name == null) {
+                i = at + 1
+                continue
+            }
+            val parsed = parseWorkerAt(text, at, name.length)
+            if (parsed != null) {
+                val (def, next) = parsed
+                result += def.copy(fqn = "$pkg.${def.fqn}")
+                i = next
+            } else {
+                i = at + 1
+            }
+        }
+        return result
+    }
+
+    /** Returns the matched annotation name at [idx] (one of [names], exact, no trailing ident char), or null. */
+    private fun matchAnnotationName(text: String, idx: Int, names: List<String>): String? = names.firstOrNull { n ->
+        text.startsWith(n, idx) && (idx + n.length >= text.length || !text[idx + n.length].isIdentChar())
+    }
+
+    /**
+     * Parses `@<name>[(args)] [@other...] [modifiers] class Name[<T>](ctor)` starting at the `@` [at].
+     * Returns a [WorkerDef] (its `fqn` holds only the simple class name here — caller prepends package)
+     * + the index just past the ctor's closing `)`, or null if the shape doesn't match.
+     */
+    private fun parseWorkerAt(text: String, at: Int, nameLen: Int): Pair<WorkerDef, Int>? {
+        var j = at + 1 + nameLen
+        var tagsRaw = ""
+        j = skipWs(text, j)
+        if (j < text.length && text[j] == '(') {
+            val (args, after) = extractBalanced(text, j, '(', ')') ?: return null
+            tagsRaw = args
+            j = after
+        }
+        // Skip any further annotations (e.g. @WorkerForPlatforms(...)) + whitespace.
+        j = skipAnnotationsAndWs(text, j)
+        // Skip class modifiers.
+        j = skipModifiers(text, j)
+        if (!text.startsWith("class", j)) return null
+        // `class` must be a whole keyword.
+        val afterClass = j + 5
+        if (afterClass < text.length && text[afterClass].isIdentChar()) return null
+        j = skipWs(text, afterClass)
+        val className = readIdent(text, j)
+        if (className.isEmpty()) return null
+        j += className.length
+        j = skipWs(text, j)
+        if (j < text.length && text[j] == '<') {
+            val (_, after) = extractBalanced(text, j, '<', '>') ?: return null
+            j = skipWs(text, after)
+        }
+        if (j >= text.length || text[j] != '(') return null
+        val (ctorParams, afterCtor) = extractBalanced(text, j, '(', ')') ?: return null
+        val def = WorkerDef(
+            fqn = className, // package prepended by caller
+            koinDeps = parseKoinDeps(ctorParams),
+            platformsFilter = emptySet(),
+            tags = parseTags(tagsRaw),
+        )
+        return def to afterCtor
+    }
+
+    private fun parseTags(raw: String): List<String> = STRING_LITERAL_RX.findAll(raw).map { it.groupValues[1] }.toList()
+
+    private fun parseKoinDeps(rawParams: String): List<DepType> {
+        val params = splitTopLevel(rawParams).map { it.trim() }.filter { it.isNotEmpty() }
+        if (params.isEmpty()) return emptyList()
+        return params.drop(1) // first param is WorkerContext
+            .filter { !it.containsTopLevel('=') } // default-valued params are passed through, not injected
+            .mapNotNull { param ->
+                val named = NAMED_RX.find(param)?.groupValues?.get(1)
+                val name = PARAM_NAME_RX.find(param)?.groupValues?.get(1) ?: return@mapNotNull null
+                DepType(paramName = name, fqn = "", namedQualifier = named)
+            }
+    }
+
+    /** Extracts the balanced region starting at [open] (must be [openCh]); returns inner text + index past [closeCh]. */
+    private fun extractBalanced(s: String, open: Int, openCh: Char, closeCh: Char): Pair<String, Int>? {
+        if (open >= s.length || s[open] != openCh) return null
+        var depth = 0
+        var inString = false
+        var i = open
+        val start = open + 1
+        while (i < s.length) {
+            val c = s[i]
+            when {
+                c == '"' && (i == 0 || s[i - 1] != '\\') -> inString = !inString
+
+                inString -> {}
+
+                c == openCh -> depth++
+
+                c == closeCh -> {
+                    depth--
+                    if (depth == 0) return s.substring(start, i) to (i + 1)
+                }
+            }
+            i++
+        }
+        return null
+    }
+
+    /** Splits [s] at top-level commas (not nested inside (), <>, [] or ""). */
+    private fun splitTopLevel(s: String): List<String> {
+        val out = mutableListOf<String>()
+        val sb = StringBuilder()
+        var depth = 0
+        var inString = false
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            when {
+                c == '"' && (i == 0 || s[i - 1] != '\\') -> {
+                    inString = !inString
+                    sb.append(c)
+                }
+
+                inString -> sb.append(c)
+
+                c == '(' || c == '<' || c == '[' -> {
+                    depth++
+                    sb.append(c)
+                }
+
+                c == ')' || c == '>' || c == ']' -> {
+                    depth--
+                    sb.append(c)
+                }
+
+                c == ',' && depth == 0 -> {
+                    out.add(sb.toString())
+                    sb.setLength(0)
+                }
+
+                else -> sb.append(c)
+            }
+            i++
+        }
+        if (sb.isNotBlank()) out.add(sb.toString())
+        return out
+    }
+
+    private fun String.containsTopLevel(ch: Char): Boolean {
+        var depth = 0
+        var inString = false
+        for (i in indices) {
+            val c = this[i]
+            when {
+                c == '"' && (i == 0 || this[i - 1] != '\\') -> inString = !inString
+                inString -> {}
+                c == '(' || c == '<' || c == '[' -> depth++
+                c == ')' || c == '>' || c == ']' -> depth--
+                c == ch && depth == 0 -> return true
+            }
+        }
+        return false
+    }
+
+    private fun skipWs(s: String, from: Int): Int {
+        var j = from
+        while (j < s.length && s[j].isWhitespace()) j++
+        return j
+    }
+
+    /** Skips whitespace and complete `@Annotation[(...)]` prefixes (NOT the final `class` keyword). */
+    private fun skipAnnotationsAndWs(s: String, from: Int): Int {
+        var j = skipWs(s, from)
+        while (j < s.length && s[j] == '@') {
+            j++ // '@'
+            val n = readIdent(s, j)
+            if (n.isEmpty()) break
+            j += n.length
+            // skip qualified-name dots (e.g. @foo.Bar)
+            while (j < s.length && (s[j] == '.' || s[j].isIdentChar())) j++
+            j = skipWs(s, j)
+            if (j < s.length && s[j] == '(') {
+                val after = extractBalanced(s, j, '(', ')')?.second ?: break
+                j = after
+            }
+            j = skipWs(s, j)
+        }
+        return j
+    }
+
+    private val MODIFIERS = setOf(
+        "public", "internal", "private", "protected", "open", "final", "abstract", "sealed", "data", "inner",
+    )
+
+    private fun skipModifiers(s: String, from: Int): Int {
+        var j = skipWs(s, from)
+        while (true) {
+            val word = readIdent(s, j)
+            if (word in MODIFIERS) {
+                j += word.length
+                j = skipWs(s, j)
+            } else {
+                return j
+            }
+        }
+    }
+
+    private fun readIdent(s: String, from: Int): String {
+        var j = from
+        while (j < s.length && s[j].isIdentChar()) j++
+        return s.substring(from, j)
+    }
+
+    private fun Char.isIdentChar(): Boolean = isLetterOrDigit() || this == '_'
+
+    private val PACKAGE_RX = Regex("""^package\s+([A-Za-z0-9_.]+)""", RegexOption.MULTILINE)
+    private val STRING_LITERAL_RX = Regex(""""([^"]*)"""")
+    private val NAMED_RX = Regex("""@Named\s*\(\s*"([^"]*)"\s*\)""")
+    private val PARAM_NAME_RX = Regex("""(?:^|\s)(?:val\s+|var\s+|vararg\s+)?([A-Za-z0-9_]+)\s*:""")
+}

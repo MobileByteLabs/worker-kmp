@@ -122,7 +122,8 @@ public final class io/github/mobilebytelabs/worker/app/ksp/WorkerKmpAppProcessor
 	public static final field WORKER_KMP_WORKERS_FQN Ljava/lang/String;
 	public static final field WORKER_KMP_WORKER_FQN Ljava/lang/String;
 	public static final field WORK_MANAGER_FACTORY_FQN Ljava/lang/String;
-	public fun <init> (Lcom/google/devtools/ksp/processing/CodeGenerator;Lcom/google/devtools/ksp/processing/KSPLogger;)V
+	public fun <init> (Lcom/google/devtools/ksp/processing/CodeGenerator;Lcom/google/devtools/ksp/processing/KSPLogger;Ljava/util/List;)V
+	public synthetic fun <init> (Lcom/google/devtools/ksp/processing/CodeGenerator;Lcom/google/devtools/ksp/processing/KSPLogger;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun process (Lcom/google/devtools/ksp/processing/Resolver;)Ljava/util/List;
 }
 
