@@ -11,6 +11,7 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
@@ -92,9 +93,41 @@ internal abstract class AbstractWorkerCodegenTask : DefaultTask() {
     @get:Internal
     abstract val projectRootDir: DirectoryProperty
 
-    /** First existing candidate model, or null when this module has no worker annotations. */
-    protected fun loadModel(): CodegenModel? =
-        codegenModel.files.firstOrNull { it.exists() }?.let { CodegenModelLoader.load(it) }
+    /**
+     * Dependency modules' `commonMain` source roots, scanned at execution for cross-module
+     * class-level `@WorkerKmp` (v4.0.15). Empty for a single-module consumer. Declared as inputs
+     * so a change to a cross-module worker re-triggers codegen.
+     */
+    @get:InputFiles
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val crossModuleWorkerSources: ConfigurableFileCollection
+
+    /**
+     * Simple names of the recognized worker annotations (e.g. `{"WorkerKmp", "MyAppWorker"}`),
+     * derived from `workerKmpApp { workerAnnotations }` (v4.0.15). Used by the cross-module scan.
+     */
+    @get:Input
+    abstract val workerAnnotationSimpleNames: SetProperty<String>
+
+    /**
+     * First existing candidate model, or null when this module has no worker annotations.
+     * Cross-module worker classes found in dependency modules ([crossModuleWorkerSources]) — annotated
+     * with any recognized worker annotation ([workerAnnotationSimpleNames]) — are merged into
+     * `model.workers`, de-duped by FQN (UNIONing tags) with the KSP-discovered within-module + central
+     * workers, so the generated registry includes them with zero central edit.
+     */
+    protected fun loadModel(): CodegenModel? {
+        val model = codegenModel.files.firstOrNull { it.exists() }?.let { CodegenModelLoader.load(it) } ?: return null
+        val names = workerAnnotationSimpleNames.getOrElse(setOf("WorkerKmp"))
+        val crossModule = CrossModuleWorkerScanner.scan(crossModuleWorkerSources.files, names)
+        if (crossModule.isEmpty()) return model
+        val merged = (model.workers + crossModule)
+            .groupBy { it.fqn }
+            .map { (_, defs) -> defs.first().copy(tags = defs.flatMap { it.tags }.distinct()) }
+            .sortedBy { it.fqn }
+        return model.copy(workers = merged)
+    }
 
     protected fun logNoAnnotations(suffix: String = "skipping codegen") {
         logger.lifecycle(

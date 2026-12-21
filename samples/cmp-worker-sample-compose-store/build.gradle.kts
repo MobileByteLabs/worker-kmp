@@ -24,6 +24,12 @@ plugins {
 group = "io.github.mobilebytelabs"
 version = providers.gradleProperty("worker.version").get()
 
+// v4.0.15: opt the fork's own worker annotation into the codegen. @ModuleWorker-annotated classes
+// in any depended module then self-register exactly like the built-in @WorkerKmp.
+workerKmpApp {
+    workerAnnotations.add("io.github.mobilebytelabs.worker.sample.syncmodule.ModuleWorker")
+}
+
 @OptIn(ExperimentalKotlinGradlePluginApi::class)
 kotlin {
     jvm {
@@ -61,6 +67,9 @@ kotlin {
             dependencies {
                 // worker-kmp all-in-one bundle (core + UI + Koin + Store5 + 4 platform actuals).
                 implementation(project(":cmp-worker-compose-all"))
+                // A separate worker-owning module — its @WorkerKmp / @ModuleWorker workers aggregate
+                // cross-module into this app's single WorkerRegistry (v4.0.15).
+                implementation(project(":samples:cmp-worker-sample-sync-module"))
                 implementation(libs.koin.compose)
                 implementation(libs.kotlinx.coroutines.core)
                 implementation(compose.runtime)

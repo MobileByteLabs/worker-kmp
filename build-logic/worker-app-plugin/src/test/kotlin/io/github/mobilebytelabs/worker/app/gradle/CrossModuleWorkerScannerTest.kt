@@ -1,0 +1,163 @@
+package io.github.mobilebytelabs.worker.app.gradle
+
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * Unit tests for the v4.0.15 cross-module worker scan + consumer-configurable annotation set.
+ * Hermetic: writes fixture `.kt` source into a temp dir and asserts the extracted [WorkerDef]s.
+ */
+class CrossModuleWorkerScannerTest {
+
+    private val tmp = Files.createTempDirectory("worker-scan").toFile()
+
+    @AfterTest
+    fun cleanup() {
+        tmp.deleteRecursively()
+    }
+
+    private fun write(rel: String, content: String) {
+        val f = tmp.resolve(rel)
+        f.parentFile.mkdirs()
+        f.writeText(content.trimIndent() + "\n")
+    }
+
+    @Test
+    fun `scans built-in WorkerKmp with tags + koin deps, ignores WorkerKmpWorker site`() {
+        write(
+            "pkg/Workers.kt",
+            """
+            package com.example.sync
+
+            import io.github.mobilebytelabs.worker.CoroutineWorker
+            import io.github.mobilebytelabs.worker.WorkerContext
+            import io.github.mobilebytelabs.worker.app.WorkerKmp
+            import io.github.mobilebytelabs.worker.app.WorkerKmpWorker
+
+            @WorkerKmp(tags = ["sync", "net"])
+            class DataSyncWorker(
+                context: WorkerContext,
+                private val api: ApiClient,
+                @Named("db") private val repo: Repo,
+                private val retries: Int = 3,
+            ) : CoroutineWorker(context)
+
+            // A @WorkerKmpWorker site must NOT be mistaken for a @WorkerKmp class (word boundary).
+            @WorkerKmpWorker(DataSyncWorker::class, tags = ["sync"])
+            fun manifest() = Unit
+            """,
+        )
+
+        val defs = CrossModuleWorkerScanner.scan(listOf(tmp), setOf("WorkerKmp"))
+
+        assertEquals(1, defs.size, "only the @WorkerKmp class, not the @WorkerKmpWorker function")
+        val def = defs.single()
+        assertEquals("com.example.sync.DataSyncWorker", def.fqn)
+        assertEquals(listOf("sync", "net"), def.tags)
+        // WorkerContext (first) + the default-valued `retries` are skipped; api + repo remain.
+        assertEquals(listOf("api", "repo"), def.koinDeps.map { it.paramName })
+        assertEquals("db", def.koinDeps.first { it.paramName == "repo" }.namedQualifier)
+    }
+
+    @Test
+    fun `custom consumer annotation is recognized when added to the set`() {
+        write(
+            "pkg/Custom.kt",
+            """
+            package com.example.custom
+
+            import io.github.mobilebytelabs.worker.CoroutineWorker
+            import io.github.mobilebytelabs.worker.WorkerContext
+            import com.example.custom.DemoWorker
+
+            @DemoWorker(tags = ["demo"])
+            class DemoSyncWorker(context: WorkerContext) : CoroutineWorker(context)
+            """,
+        )
+
+        // Default set (WorkerKmp only) → nothing.
+        assertTrue(CrossModuleWorkerScanner.scan(listOf(tmp), setOf("WorkerKmp")).isEmpty())
+
+        // Consumer expands the set with their own annotation → DemoSyncWorker aggregates with tags.
+        val defs = CrossModuleWorkerScanner.scan(listOf(tmp), setOf("WorkerKmp", "DemoWorker"))
+        assertEquals(1, defs.size)
+        assertEquals("com.example.custom.DemoSyncWorker", defs.single().fqn)
+        assertEquals(listOf("demo"), defs.single().tags)
+        assertTrue(defs.single().koinDeps.isEmpty())
+    }
+
+    @Test
+    fun `const tag references resolve to their values (simple, qualified, mixed with literal)`() {
+        // Tag SoT lives in another file in the scanned closure — exactly WorkerTags on the classpath.
+        write(
+            "tags/WorkerTags.kt",
+            """
+            package com.example.tags
+
+            const val SYNC_TAG = "sync"
+
+            object WorkerTags {
+                const val DRAFT_TAG = "draft"
+            }
+            """,
+        )
+        write(
+            "pkg/ConstWorkers.kt",
+            """
+            package com.example.sync
+
+            import io.github.mobilebytelabs.worker.CoroutineWorker
+            import io.github.mobilebytelabs.worker.WorkerContext
+            import io.github.mobilebytelabs.worker.app.WorkerKmp
+            import com.example.tags.SYNC_TAG
+            import com.example.tags.WorkerTags
+
+            @WorkerKmp(tags = [SYNC_TAG])
+            class DataSyncWorker(
+                context: WorkerContext,
+                private val currencyRepository: CurrencyRepository,
+                @Named("drafts") private val draftPersister: DraftPersister,
+            ) : CoroutineWorker(context)
+
+            @WorkerKmp(tags = [WorkerTags.DRAFT_TAG, "every:15m", "net:connected"])
+            class DraftDrainWorker(context: WorkerContext) : CoroutineWorker(context)
+            """,
+        )
+
+        val defs = CrossModuleWorkerScanner.scan(listOf(tmp), setOf("WorkerKmp")).associateBy { it.fqn }
+
+        // (1) simple const SYNC_TAG → "sync", and (2) multi-param Koin autowiring on the same worker.
+        val sync = defs.getValue("com.example.sync.DataSyncWorker")
+        assertEquals(listOf("sync"), sync.tags, "SYNC_TAG const resolved, not stored as the token")
+        assertEquals(listOf("currencyRepository", "draftPersister"), sync.koinDeps.map { it.paramName })
+        assertEquals("drafts", sync.koinDeps.first { it.paramName == "draftPersister" }.namedQualifier)
+
+        // (3) qualified const WorkerTags.DRAFT_TAG → "draft", mixed with literals, order preserved.
+        val drain = defs.getValue("com.example.sync.DraftDrainWorker")
+        assertEquals(listOf("draft", "every:15m", "net:connected"), drain.tags)
+    }
+
+    @Test
+    fun `no tags + no deps worker scans clean`() {
+        write(
+            "pkg/Plain.kt",
+            """
+            package com.example.plain
+
+            import io.github.mobilebytelabs.worker.CoroutineWorker
+            import io.github.mobilebytelabs.worker.WorkerContext
+            import io.github.mobilebytelabs.worker.app.WorkerKmp
+
+            @WorkerKmp
+            class HeartbeatWorker(context: WorkerContext) : CoroutineWorker(context)
+            """,
+        )
+        val def = CrossModuleWorkerScanner.scan(listOf(tmp), setOf("WorkerKmp")).single()
+        assertEquals("com.example.plain.HeartbeatWorker", def.fqn)
+        assertTrue(def.tags.isEmpty())
+        assertTrue(def.koinDeps.isEmpty())
+    }
+}

@@ -42,8 +42,16 @@ import kotlinx.serialization.json.Json
  *  - `@WorkerKmpWorkers` is OPTIONAL — absent or empty produces `workers: []` (AC-62, D31)
  *  - `@WorkerForPlatforms` filter read into `WorkerDef.platformsFilter`
  */
-public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, private val logger: KSPLogger) :
-    SymbolProcessor {
+public class WorkerKmpAppProcessor(
+    private val codeGenerator: CodeGenerator,
+    private val logger: KSPLogger,
+    // Consumer-configurable worker annotation FQNs (v4.0.15); defaults to the built-in @WorkerKmp.
+    private val workerAnnotationFqns: List<String> = listOf(WORKER_KMP_FQN),
+) : SymbolProcessor {
+
+    /** Simple names of the recognized worker annotations — for reading tags off an annotated class. */
+    private val workerAnnotationSimpleNames: Set<String> =
+        workerAnnotationFqns.map { it.substringAfterLast('.') }.toSet()
 
     private companion object {
         const val WORKER_KMP_APP_FQN = "io.github.mobilebytelabs.worker.app.WorkerKmpApp"
@@ -70,8 +78,9 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
         // Class-level @WorkerKmp self-registration (v4.0.13): a worker registers itself by being
         // annotated — no central @WorkerKmpWorkers list to maintain. Discovered anywhere in the
         // consumer module's compilation.
-        val workerClasses = resolver.getSymbolsWithAnnotation(WORKER_KMP_FQN)
-            .filterIsInstance<KSClassDeclaration>().toList()
+        val workerClasses = workerAnnotationFqns
+            .flatMap { resolver.getSymbolsWithAnnotation(it).filterIsInstance<KSClassDeclaration>() }
+            .distinctBy { it.qualifiedName?.asString() ?: it.simpleName.asString() }
         // Cross-module tagged registration (v4.0.14): @WorkerKmpWorker(worker = K::class, tags = [...])
         // placed at the aggregation site names a worker in another module AND its tags — the
         // cross-module path @WorkerKmp (within-module) cannot reach. Each site may carry several
@@ -393,9 +402,10 @@ public class WorkerKmpAppProcessor(private val codeGenerator: CodeGenerator, pri
 
     private fun resolveTypeFqn(ref: KSTypeReference): String? = ref.resolve().declaration.qualifiedName?.asString()
 
-    /** Reads the `tags` array argument from the class-level `@WorkerKmp` annotation (empty if absent). */
+    /** Reads the `tags` array argument from the class's recognized worker annotation (empty if absent). */
     private fun readWorkerKmpTags(klass: KSClassDeclaration): List<String> {
-        val ann = klass.annotations.firstOrNull { it.shortName.asString() == "WorkerKmp" } ?: return emptyList()
+        val ann = klass.annotations.firstOrNull { it.shortName.asString() in workerAnnotationSimpleNames }
+            ?: return emptyList()
         return when (val raw = ann.arguments.firstOrNull { it.name?.asString() == "tags" }?.value) {
             is List<*> -> raw.mapNotNull { it as? String }
             is Array<*> -> raw.mapNotNull { it as? String }
