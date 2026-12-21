@@ -13,10 +13,26 @@ open annotation class io.github.mobilebytelabs.worker.sample.syncmodule/ModuleWo
         final fun <get-tags>(): kotlin/Array<kotlin/String> // io.github.mobilebytelabs.worker.sample.syncmodule/ModuleWorker.tags.<get-tags>|<get-tags>(){}[0]
 }
 
+abstract interface io.github.mobilebytelabs.worker.sample.syncmodule/CurrencyRepository // io.github.mobilebytelabs.worker.sample.syncmodule/CurrencyRepository|null[0]
+
+abstract interface io.github.mobilebytelabs.worker.sample.syncmodule/MacroIndicatorsRepository // io.github.mobilebytelabs.worker.sample.syncmodule/MacroIndicatorsRepository|null[0]
+
+final class io.github.mobilebytelabs.worker.sample.syncmodule/ConstMultiParamWorker : io.github.mobilebytelabs.worker/CoroutineWorker { // io.github.mobilebytelabs.worker.sample.syncmodule/ConstMultiParamWorker|null[0]
+    constructor <init>(io.github.mobilebytelabs.worker/WorkerContext, io.github.mobilebytelabs.worker.sample.syncmodule/CurrencyRepository, io.github.mobilebytelabs.worker.sample.syncmodule/MacroIndicatorsRepository) // io.github.mobilebytelabs.worker.sample.syncmodule/ConstMultiParamWorker.<init>|<init>(io.github.mobilebytelabs.worker.WorkerContext;io.github.mobilebytelabs.worker.sample.syncmodule.CurrencyRepository;io.github.mobilebytelabs.worker.sample.syncmodule.MacroIndicatorsRepository){}[0]
+
+    final suspend fun doWork(): io.github.mobilebytelabs.worker/WorkResult // io.github.mobilebytelabs.worker.sample.syncmodule/ConstMultiParamWorker.doWork|doWork(){}[0]
+}
+
 final class io.github.mobilebytelabs.worker.sample.syncmodule/CustomModuleWorker : io.github.mobilebytelabs.worker/CoroutineWorker { // io.github.mobilebytelabs.worker.sample.syncmodule/CustomModuleWorker|null[0]
     constructor <init>(io.github.mobilebytelabs.worker/WorkerContext) // io.github.mobilebytelabs.worker.sample.syncmodule/CustomModuleWorker.<init>|<init>(io.github.mobilebytelabs.worker.WorkerContext){}[0]
 
     final suspend fun doWork(): io.github.mobilebytelabs.worker/WorkResult // io.github.mobilebytelabs.worker.sample.syncmodule/CustomModuleWorker.doWork|doWork(){}[0]
+}
+
+final class io.github.mobilebytelabs.worker.sample.syncmodule/DraftDrainWorker : io.github.mobilebytelabs.worker/CoroutineWorker { // io.github.mobilebytelabs.worker.sample.syncmodule/DraftDrainWorker|null[0]
+    constructor <init>(io.github.mobilebytelabs.worker/WorkerContext) // io.github.mobilebytelabs.worker.sample.syncmodule/DraftDrainWorker.<init>|<init>(io.github.mobilebytelabs.worker.WorkerContext){}[0]
+
+    final suspend fun doWork(): io.github.mobilebytelabs.worker/WorkResult // io.github.mobilebytelabs.worker.sample.syncmodule/DraftDrainWorker.doWork|doWork(){}[0]
 }
 
 final class io.github.mobilebytelabs.worker.sample.syncmodule/ModuleSyncWorker : io.github.mobilebytelabs.worker/CoroutineWorker { // io.github.mobilebytelabs.worker.sample.syncmodule/ModuleSyncWorker|null[0]
@@ -24,3 +40,11 @@ final class io.github.mobilebytelabs.worker.sample.syncmodule/ModuleSyncWorker :
 
     final suspend fun doWork(): io.github.mobilebytelabs.worker/WorkResult // io.github.mobilebytelabs.worker.sample.syncmodule/ModuleSyncWorker.doWork|doWork(){}[0]
 }
+
+final object io.github.mobilebytelabs.worker.sample.syncmodule/WorkerTags { // io.github.mobilebytelabs.worker.sample.syncmodule/WorkerTags|null[0]
+    final const val DRAFT_TAG // io.github.mobilebytelabs.worker.sample.syncmodule/WorkerTags.DRAFT_TAG|{}DRAFT_TAG[0]
+        final fun <get-DRAFT_TAG>(): kotlin/String // io.github.mobilebytelabs.worker.sample.syncmodule/WorkerTags.DRAFT_TAG.<get-DRAFT_TAG>|<get-DRAFT_TAG>(){}[0]
+}
+
+final const val io.github.mobilebytelabs.worker.sample.syncmodule/SYNC_TAG // io.github.mobilebytelabs.worker.sample.syncmodule/SYNC_TAG|{}SYNC_TAG[0]
+    final fun <get-SYNC_TAG>(): kotlin/String // io.github.mobilebytelabs.worker.sample.syncmodule/SYNC_TAG.<get-SYNC_TAG>|<get-SYNC_TAG>(){}[0]

@@ -90,6 +90,57 @@ class CrossModuleWorkerScannerTest {
     }
 
     @Test
+    fun `const tag references resolve to their values (simple, qualified, mixed with literal)`() {
+        // Tag SoT lives in another file in the scanned closure — exactly WorkerTags on the classpath.
+        write(
+            "tags/WorkerTags.kt",
+            """
+            package com.example.tags
+
+            const val SYNC_TAG = "sync"
+
+            object WorkerTags {
+                const val DRAFT_TAG = "draft"
+            }
+            """,
+        )
+        write(
+            "pkg/ConstWorkers.kt",
+            """
+            package com.example.sync
+
+            import io.github.mobilebytelabs.worker.CoroutineWorker
+            import io.github.mobilebytelabs.worker.WorkerContext
+            import io.github.mobilebytelabs.worker.app.WorkerKmp
+            import com.example.tags.SYNC_TAG
+            import com.example.tags.WorkerTags
+
+            @WorkerKmp(tags = [SYNC_TAG])
+            class DataSyncWorker(
+                context: WorkerContext,
+                private val currencyRepository: CurrencyRepository,
+                @Named("drafts") private val draftPersister: DraftPersister,
+            ) : CoroutineWorker(context)
+
+            @WorkerKmp(tags = [WorkerTags.DRAFT_TAG, "every:15m", "net:connected"])
+            class DraftDrainWorker(context: WorkerContext) : CoroutineWorker(context)
+            """,
+        )
+
+        val defs = CrossModuleWorkerScanner.scan(listOf(tmp), setOf("WorkerKmp")).associateBy { it.fqn }
+
+        // (1) simple const SYNC_TAG → "sync", and (2) multi-param Koin autowiring on the same worker.
+        val sync = defs.getValue("com.example.sync.DataSyncWorker")
+        assertEquals(listOf("sync"), sync.tags, "SYNC_TAG const resolved, not stored as the token")
+        assertEquals(listOf("currencyRepository", "draftPersister"), sync.koinDeps.map { it.paramName })
+        assertEquals("drafts", sync.koinDeps.first { it.paramName == "draftPersister" }.namedQualifier)
+
+        // (3) qualified const WorkerTags.DRAFT_TAG → "draft", mixed with literals, order preserved.
+        val drain = defs.getValue("com.example.sync.DraftDrainWorker")
+        assertEquals(listOf("draft", "every:15m", "net:connected"), drain.tags)
+    }
+
+    @Test
     fun `no tags + no deps worker scans clean`() {
         write(
             "pkg/Plain.kt",

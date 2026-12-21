@@ -1,6 +1,26 @@
+public final class io/github/mobilebytelabs/worker/sample/syncmodule/ConstMultiParamWorker : io/github/mobilebytelabs/worker/CoroutineWorker {
+	public fun <init> (Lio/github/mobilebytelabs/worker/WorkerContext;Lio/github/mobilebytelabs/worker/sample/syncmodule/CurrencyRepository;Lio/github/mobilebytelabs/worker/sample/syncmodule/MacroIndicatorsRepository;)V
+	public fun doWork (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/github/mobilebytelabs/worker/sample/syncmodule/ConstTaggedWorkersKt {
+	public static final field SYNC_TAG Ljava/lang/String;
+}
+
+public abstract interface class io/github/mobilebytelabs/worker/sample/syncmodule/CurrencyRepository {
+}
+
 public final class io/github/mobilebytelabs/worker/sample/syncmodule/CustomModuleWorker : io/github/mobilebytelabs/worker/CoroutineWorker {
 	public fun <init> (Lio/github/mobilebytelabs/worker/WorkerContext;)V
 	public fun doWork (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class io/github/mobilebytelabs/worker/sample/syncmodule/DraftDrainWorker : io/github/mobilebytelabs/worker/CoroutineWorker {
+	public fun <init> (Lio/github/mobilebytelabs/worker/WorkerContext;)V
+	public fun doWork (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class io/github/mobilebytelabs/worker/sample/syncmodule/MacroIndicatorsRepository {
 }
 
 public final class io/github/mobilebytelabs/worker/sample/syncmodule/ModuleSyncWorker : io/github/mobilebytelabs/worker/CoroutineWorker {
@@ -10,5 +30,10 @@ public final class io/github/mobilebytelabs/worker/sample/syncmodule/ModuleSyncW
 
 public abstract interface annotation class io/github/mobilebytelabs/worker/sample/syncmodule/ModuleWorker : java/lang/annotation/Annotation {
 	public abstract fun tags ()[Ljava/lang/String;
+}
+
+public final class io/github/mobilebytelabs/worker/sample/syncmodule/WorkerTags {
+	public static final field DRAFT_TAG Ljava/lang/String;
+	public static final field INSTANCE Lio/github/mobilebytelabs/worker/sample/syncmodule/WorkerTags;
 }
 

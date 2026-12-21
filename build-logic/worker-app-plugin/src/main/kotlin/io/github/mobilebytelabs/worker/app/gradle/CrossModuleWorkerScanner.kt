@@ -40,15 +40,23 @@ internal object CrossModuleWorkerScanner {
         if (annotationSimpleNames.isEmpty()) return emptyList()
         // Longest-first so a prefix name (e.g. "WorkerKmp") never shadows a longer configured one.
         val names = annotationSimpleNames.sortedByDescending { it.length }
-        return sourceDirs.asSequence()
+        val texts = sourceDirs.asSequence()
             .filter { it.isDirectory }
             .flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" } }
             .sortedBy { it.path }
-            .flatMap { parseFile(it.readText(), names) }
+            .map { it.readText() }
             .toList()
+        // Resolve compile-time const tag references (e.g. `SYNC_TAG`, `WorkerTags.DRAFT_TAG`) the
+        // same way the within-module KSP does via the compile classpath — a tag's const SoT lives in
+        // the scanned dependency-closure commonMain, so a prior pass builds a const → value map. This
+        // keeps a cross-module const-tagged worker in the SAME tag group as the within-module path;
+        // without it, the literal token "SYNC_TAG" would become a bogus group and the worker would be
+        // invisible to isAnyWorkActiveByTag / enqueueAllByTag / periodic-spec parsing.
+        val constMap = buildConstMap(texts)
+        return texts.flatMap { parseFile(it, names, constMap) }
     }
 
-    private fun parseFile(text: String, names: List<String>): List<WorkerDef> {
+    private fun parseFile(text: String, names: List<String>, constMap: Map<String, String>): List<WorkerDef> {
         if (names.none { text.contains("@$it") }) return emptyList()
         val pkg = PACKAGE_RX.find(text)?.groupValues?.get(1) ?: return emptyList()
         val result = mutableListOf<WorkerDef>()
@@ -61,7 +69,7 @@ internal object CrossModuleWorkerScanner {
                 i = at + 1
                 continue
             }
-            val parsed = parseWorkerAt(text, at, name.length)
+            val parsed = parseWorkerAt(text, at, name.length, constMap)
             if (parsed != null) {
                 val (def, next) = parsed
                 result += def.copy(fqn = "$pkg.${def.fqn}")
@@ -83,7 +91,12 @@ internal object CrossModuleWorkerScanner {
      * Returns a [WorkerDef] (its `fqn` holds only the simple class name here — caller prepends package)
      * + the index just past the ctor's closing `)`, or null if the shape doesn't match.
      */
-    private fun parseWorkerAt(text: String, at: Int, nameLen: Int): Pair<WorkerDef, Int>? {
+    private fun parseWorkerAt(
+        text: String,
+        at: Int,
+        nameLen: Int,
+        constMap: Map<String, String>,
+    ): Pair<WorkerDef, Int>? {
         var j = at + 1 + nameLen
         var tagsRaw = ""
         j = skipWs(text, j)
@@ -115,12 +128,40 @@ internal object CrossModuleWorkerScanner {
             fqn = className, // package prepended by caller
             koinDeps = parseKoinDeps(ctorParams),
             platformsFilter = emptySet(),
-            tags = parseTags(tagsRaw),
+            tags = parseTags(tagsRaw, constMap),
         )
         return def to afterCtor
     }
 
-    private fun parseTags(raw: String): List<String> = STRING_LITERAL_RX.findAll(raw).map { it.groupValues[1] }.toList()
+    /**
+     * Resolves the `tags = [...]` array from the annotation args to concrete tag strings. Each element
+     * is either a string literal (`"every:15m"` → `every:15m`) or a const reference, simple or
+     * qualified (`SYNC_TAG` / `WorkerTags.DRAFT_TAG` → its value via [constMap]). An unresolved const
+     * is DROPPED, never stored as its token text — storing "SYNC_TAG" would put the worker in a bogus
+     * tag group. A worker whose const SoT is outside the scanned dependency-closure commonMain
+     * therefore loses that tag (documented limitation); literals and in-closure consts always resolve.
+     */
+    private fun parseTags(annotationArgs: String, constMap: Map<String, String>): List<String> {
+        val open = annotationArgs.indexOf('[')
+        if (open < 0) return emptyList()
+        val (inner, _) = extractBalanced(annotationArgs, open, '[', ']') ?: return emptyList()
+        return splitTopLevel(inner).map { it.trim() }.filter { it.isNotEmpty() }.mapNotNull { el ->
+            val literal = STRING_LITERAL_RX.matchEntire(el)
+            if (literal != null) literal.groupValues[1] else constMap[el.substringAfterLast('.').trim()]
+        }
+    }
+
+    /** Builds a `const val NAME = "value"` map (simple name → value), top-level or inside object/companion. */
+    private fun buildConstMap(texts: List<String>): Map<String, String> {
+        val map = HashMap<String, String>()
+        texts.forEach { text ->
+            CONST_RX.findAll(text).forEach { m ->
+                // First writer wins; a duplicate simple name across objects is rare and noted in docs.
+                map.putIfAbsent(m.groupValues[1], m.groupValues[2])
+            }
+        }
+        return map
+    }
 
     private fun parseKoinDeps(rawParams: String): List<DepType> {
         val params = splitTopLevel(rawParams).map { it.trim() }.filter { it.isNotEmpty() }
@@ -269,6 +310,9 @@ internal object CrossModuleWorkerScanner {
 
     private val PACKAGE_RX = Regex("""^package\s+([A-Za-z0-9_.]+)""", RegexOption.MULTILINE)
     private val STRING_LITERAL_RX = Regex(""""([^"]*)"""")
+
+    // `const val NAME[: String] = "value"` — captures the simple const name + its string value.
+    private val CONST_RX = Regex("""const\s+val\s+([A-Za-z0-9_]+)\s*(?::\s*String\s*)?=\s*"([^"]*)"""")
     private val NAMED_RX = Regex("""@Named\s*\(\s*"([^"]*)"\s*\)""")
     private val PARAM_NAME_RX = Regex("""(?:^|\s)(?:val\s+|var\s+|vararg\s+)?([A-Za-z0-9_]+)\s*:""")
 }
