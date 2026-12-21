@@ -1,0 +1,13 @@
+// Klib ABI Dump
+// Targets: [iosArm64, iosSimulatorArm64, wasmJs]
+// Rendering settings:
+// - Signature version: 2
+// - Show manifest properties: true
+// - Show declarations: true
+
+// Library unique name: <io.github.mobilebytelabs:cmp-worker-sample-zero-anchor>
+final object io.github.mobilebytelabs.worker.sample.zeroanchor.generated/WorkerKmpAuto { // io.github.mobilebytelabs.worker.sample.zeroanchor.generated/WorkerKmpAuto|null[0]
+    final fun install() // io.github.mobilebytelabs.worker.sample.zeroanchor.generated/WorkerKmpAuto.install|install(){}[0]
+}
+
+final fun io.github.mobilebytelabs.worker.sample.zeroanchor/installWorkers() // io.github.mobilebytelabs.worker.sample.zeroanchor/installWorkers|installWorkers(){}[0]

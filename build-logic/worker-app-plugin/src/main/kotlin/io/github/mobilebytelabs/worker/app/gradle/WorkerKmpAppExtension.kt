@@ -41,4 +41,16 @@ public abstract class WorkerKmpAppExtension {
      * within-module KSP processor and the cross-module Gradle aggregator.
      */
     public abstract val workerAnnotations: SetProperty<String>
+
+    /**
+     * Optional override for the package of the generated registration-only `WorkerKmpAuto` shim in
+     * the v4.0.16 zero-local-anchor path — i.e. when this module applies the plugin with NO
+     * worker-app annotation in its own source (KSP emits no model) yet depends on cross-module
+     * `@WorkerKmp` workers. When unset, the plugin resolves it from the longest common package
+     * prefix of this module's own `commonMain` sources (so `WorkerKmpAuto` stays at
+     * `<module-package>.generated.WorkerKmpAuto`). Set this only when the module's `commonMain`
+     * has no readable package (e.g. an otherwise-empty app-shell) and the heuristic can't resolve.
+     * Ignored whenever a KSP model exists (Shape 1 `@WorkerKmpApp` / Shape 2 `@WorkerKmpWorker`).
+     */
+    public abstract val registrationPackage: Property<String>
 }

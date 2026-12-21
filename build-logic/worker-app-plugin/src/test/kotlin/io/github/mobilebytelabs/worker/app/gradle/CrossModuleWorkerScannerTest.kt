@@ -141,6 +141,29 @@ class CrossModuleWorkerScannerTest {
     }
 
     @Test
+    fun `commonPackagePrefix resolves the module package for the zero-anchor shim`() {
+        // Sibling files under one module package + a deeper sub-package → the common prefix is the
+        // module package, so the v4.0.16 synthesized WorkerKmpAuto lands at `<prefix>.generated`.
+        write("app/KoinExt.kt", "package cmp.shared\n\nfun x() = Unit")
+        write("app/di/AppModule.kt", "package cmp.shared.di\n\nfun y() = Unit")
+        write("app/ui/Screen.kt", "package cmp.shared.ui\n\nfun z() = Unit")
+        assertEquals("cmp.shared", CrossModuleWorkerScanner.commonPackagePrefix(listOf(tmp)))
+    }
+
+    @Test
+    fun `commonPackagePrefix is the full package when every file shares it`() {
+        write("a/A.kt", "package com.acme.app\n")
+        write("a/B.kt", "package com.acme.app\n")
+        assertEquals("com.acme.app", CrossModuleWorkerScanner.commonPackagePrefix(listOf(tmp)))
+    }
+
+    @Test
+    fun `commonPackagePrefix is null for an empty module`() {
+        // No .kt / no package declarations → caller must fall back to the registrationPackage DSL.
+        assertEquals(null, CrossModuleWorkerScanner.commonPackagePrefix(listOf(tmp)))
+    }
+
+    @Test
     fun `no tags + no deps worker scans clean`() {
         write(
             "pkg/Plain.kt",
