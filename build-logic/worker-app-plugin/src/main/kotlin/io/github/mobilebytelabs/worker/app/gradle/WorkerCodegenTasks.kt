@@ -111,22 +111,80 @@ internal abstract class AbstractWorkerCodegenTask : DefaultTask() {
     abstract val workerAnnotationSimpleNames: SetProperty<String>
 
     /**
-     * First existing candidate model, or null when this module has no worker annotations.
+     * The plugin-applied module's OWN `commonMain/kotlin` root — scanned at execution for the
+     * longest common package prefix in the v4.0.16 zero-local-anchor fallback (so the synthesized
+     * `WorkerKmpAuto` lands at `<module-package>.generated.WorkerKmpAuto`). `@Internal`, like
+     * [sourceSetDirs]: its srcDirs include Compose-MP generated resource dirs that would trip
+     * Gradle's "output used without a dependency" validation, and these tasks are always-run, so
+     * input tracking buys no incrementality. Captured + serialized at config time (CC-safe).
+     */
+    @get:Internal
+    abstract val appModuleCommonMain: ConfigurableFileCollection
+
+    /**
+     * Optional override for the synthesized registration-only shim package (v4.0.16), from
+     * `workerKmpApp { registrationPackage }`. Absent for every existing path.
+     */
+    @get:Input
+    @get:Optional
+    abstract val registrationPackageOverride: Property<String>
+
+    /**
+     * The codegen model, or null when this module has nothing to generate.
+     *
      * Cross-module worker classes found in dependency modules ([crossModuleWorkerSources]) — annotated
      * with any recognized worker annotation ([workerAnnotationSimpleNames]) — are merged into
      * `model.workers`, de-duped by FQN (UNIONing tags) with the KSP-discovered within-module + central
      * workers, so the generated registry includes them with zero central edit.
+     *
+     * v4.0.16 zero-local-anchor fallback (CSS-42): when KSP produced NO model (this module declares no
+     * worker-app annotation of its own) but the cross-module scan finds >=1 `@WorkerKmp` worker on the
+     * compile classpath, SYNTHESIZE a registration-only Shape-2 model (`appGeneration = false`) so
+     * `WorkerKmpAuto` + the per-platform init still generate — no `@WorkerKmpApp`, no launcher, no
+     * local `@WorkerKmpWorker` manifest required. Existing paths (a KSP model present) are unchanged.
      */
     protected fun loadModel(): CodegenModel? {
-        val model = codegenModel.files.firstOrNull { it.exists() }?.let { CodegenModelLoader.load(it) } ?: return null
         val names = workerAnnotationSimpleNames.getOrElse(setOf("WorkerKmp"))
         val crossModule = CrossModuleWorkerScanner.scan(crossModuleWorkerSources.files, names)
-        if (crossModule.isEmpty()) return model
-        val merged = (model.workers + crossModule)
+        val loaded = codegenModel.files.firstOrNull { it.exists() }?.let { CodegenModelLoader.load(it) }
+        if (loaded == null) {
+            if (crossModule.isEmpty()) return null
+            val pkg = resolveRegistrationPackage() ?: run {
+                logger.warn(
+                    "worker-kmp-app: ${crossModule.size} cross-module @WorkerKmp worker(s) found on the " +
+                        "compile classpath of ${projectPath.get()}, but no local worker-app annotation and " +
+                        "no readable commonMain package to anchor WorkerKmpAuto — set " +
+                        "workerKmpApp { registrationPackage.set(\"<your.package>\") } to enable " +
+                        "registration-only codegen.",
+                )
+                return null
+            }
+            return CodegenModel(
+                title = "",
+                iosBundleId = "",
+                webCanvasId = "composeCanvas",
+                androidApplicationId = "",
+                androidPermissions = emptyList(),
+                packageName = pkg,
+                koinModulesFnFqn = "",
+                koinModulesFnTakesFactory = false,
+                contentFnFqn = "",
+                workers = crossModule.sortedBy { it.fqn },
+                appGeneration = false,
+            )
+        }
+        if (crossModule.isEmpty()) return loaded
+        val merged = (loaded.workers + crossModule)
             .groupBy { it.fqn }
             .map { (_, defs) -> defs.first().copy(tags = defs.flatMap { it.tags }.distinct()) }
             .sortedBy { it.fqn }
-        return model.copy(workers = merged)
+        return loaded.copy(workers = merged)
+    }
+
+    /** DSL override, else the longest common package prefix of the applied module's own commonMain. */
+    private fun resolveRegistrationPackage(): String? {
+        registrationPackageOverride.orNull?.takeIf { it.isNotBlank() }?.let { return it }
+        return CrossModuleWorkerScanner.commonPackagePrefix(appModuleCommonMain.files)
     }
 
     protected fun logNoAnnotations(suffix: String = "skipping codegen") {

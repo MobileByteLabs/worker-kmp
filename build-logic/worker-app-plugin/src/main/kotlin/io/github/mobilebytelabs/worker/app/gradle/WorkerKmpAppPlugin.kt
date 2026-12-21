@@ -124,6 +124,9 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
         val consumerProjectPath = path
         val consumerProjectDir = layout.projectDirectory
         val iosAppDirProvider = layout.projectDirectory.dir("iosApp")
+        // The applied module's OWN commonMain root — scanned at execution for the package prefix
+        // that anchors the v4.0.16 zero-local-anchor WorkerKmpAuto shim (see loadModel()).
+        val appModuleCommonMainDir = layout.projectDirectory.dir("src/commonMain/kotlin")
         // Lazy Providers for the canonical KSP `codegen-model.json` output candidates — NO
         // filesystem read at config time (that would churn the config-cache fingerprint);
         // resolved at execution AFTER kspCommonMainKotlinMetadata via the retained dependsOn.
@@ -183,6 +186,8 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
             codegenModel.from(modelCandidateFiles)
             crossModuleWorkerSources.from(crossModuleWorkerDirsProvider)
             workerAnnotationSimpleNames.set(workerAnnotationSimpleNamesProvider)
+            appModuleCommonMain.from(appModuleCommonMainDir)
+            registrationPackageOverride.set(ext.registrationPackage)
             sourceSetDirs.from(target.findKotlinSrcDirs("androidMain"))
             generatedRoot.set(generatedRootDir)
             projectPath.set(consumerProjectPath)
@@ -196,6 +201,8 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
             codegenModel.from(modelCandidateFiles)
             crossModuleWorkerSources.from(crossModuleWorkerDirsProvider)
             workerAnnotationSimpleNames.set(workerAnnotationSimpleNamesProvider)
+            appModuleCommonMain.from(appModuleCommonMainDir)
+            registrationPackageOverride.set(ext.registrationPackage)
             sourceSetDirs.from(target.findKotlinSrcDirs(desktopSourceSetName))
             generatedRoot.set(generatedRootDir)
             projectPath.set(consumerProjectPath)
@@ -210,6 +217,8 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
             codegenModel.from(modelCandidateFiles)
             crossModuleWorkerSources.from(crossModuleWorkerDirsProvider)
             workerAnnotationSimpleNames.set(workerAnnotationSimpleNamesProvider)
+            appModuleCommonMain.from(appModuleCommonMainDir)
+            registrationPackageOverride.set(ext.registrationPackage)
             sourceSetDirs.from(target.findKotlinSrcDirs("iosMain"))
             generatedRoot.set(generatedRootDir)
             projectPath.set(consumerProjectPath)
@@ -224,6 +233,8 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
             codegenModel.from(modelCandidateFiles)
             crossModuleWorkerSources.from(crossModuleWorkerDirsProvider)
             workerAnnotationSimpleNames.set(workerAnnotationSimpleNamesProvider)
+            appModuleCommonMain.from(appModuleCommonMainDir)
+            registrationPackageOverride.set(ext.registrationPackage)
             sourceSetDirs.from(target.findKotlinSrcDirs("wasmJsMain"))
             generatedRoot.set(generatedRootDir)
             projectPath.set(consumerProjectPath)
@@ -242,6 +253,8 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
             codegenModel.from(modelCandidateFiles)
             crossModuleWorkerSources.from(crossModuleWorkerDirsProvider)
             workerAnnotationSimpleNames.set(workerAnnotationSimpleNamesProvider)
+            appModuleCommonMain.from(appModuleCommonMainDir)
+            registrationPackageOverride.set(ext.registrationPackage)
             generatedRoot.set(generatedRootDir)
             projectPath.set(consumerProjectPath)
             projectRootDir.set(consumerProjectDir)
@@ -311,6 +324,8 @@ public class WorkerKmpAppPlugin : Plugin<Project> {
             codegenModel.from(modelCandidateFiles)
             crossModuleWorkerSources.from(crossModuleWorkerDirsProvider)
             workerAnnotationSimpleNames.set(workerAnnotationSimpleNamesProvider)
+            appModuleCommonMain.from(appModuleCommonMainDir)
+            registrationPackageOverride.set(ext.registrationPackage)
             generatedRoot.set(generatedRootDir)
             projectPath.set(consumerProjectPath)
             projectRootDir.set(consumerProjectDir)

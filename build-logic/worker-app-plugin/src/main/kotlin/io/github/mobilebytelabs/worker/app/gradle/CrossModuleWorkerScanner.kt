@@ -56,6 +56,35 @@ internal object CrossModuleWorkerScanner {
         return texts.flatMap { parseFile(it, names, constMap) }
     }
 
+    /**
+     * Longest common dotted-segment PACKAGE prefix across all `.kt` files under [sourceDirs]
+     * (the applied module's `commonMain/kotlin`). Used by the v4.0.16 zero-local-anchor fallback:
+     * when a module applies the worker-app plugin with ZERO local worker-app annotations (so KSP
+     * emits no `codegen-model.json`) but depends on cross-module `@WorkerKmp` workers, the
+     * synthesized registration-only model needs a package so the generated `WorkerKmpAuto` lands at
+     * `<prefix>.generated.WorkerKmpAuto` — matching the module's own package so the consumer's
+     * `WorkerKmpAuto.install()` import never changes. Returns null when no package can be read (an
+     * empty module), in which case the caller logs a hint to set `workerKmpApp.registrationPackage`.
+     */
+    fun commonPackagePrefix(sourceDirs: Collection<File>): String? {
+        val pkgs = sourceDirs.asSequence()
+            .filter { it.isDirectory }
+            .flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" } }
+            .mapNotNull { PACKAGE_RX.find(it.readText())?.groupValues?.get(1) }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .toList()
+        if (pkgs.isEmpty()) return null
+        val split = pkgs.map { it.split('.') }
+        val minLen = split.minOf { it.size }
+        val prefix = mutableListOf<String>()
+        for (idx in 0 until minLen) {
+            val seg = split.first()[idx]
+            if (split.all { it[idx] == seg }) prefix += seg else break
+        }
+        return prefix.takeIf { it.isNotEmpty() }?.joinToString(".")
+    }
+
     private fun parseFile(text: String, names: List<String>, constMap: Map<String, String>): List<WorkerDef> {
         if (names.none { text.contains("@$it") }) return emptyList()
         val pkg = PACKAGE_RX.find(text)?.groupValues?.get(1) ?: return emptyList()

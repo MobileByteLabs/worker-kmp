@@ -1,0 +1,9 @@
+public final class io/github/mobilebytelabs/worker/sample/zeroanchor/ZeroAnchorInstallKt {
+	public static final fun installWorkers ()V
+}
+
+public final class io/github/mobilebytelabs/worker/sample/zeroanchor/generated/WorkerKmpAuto {
+	public static final field INSTANCE Lio/github/mobilebytelabs/worker/sample/zeroanchor/generated/WorkerKmpAuto;
+	public final fun install ()V
+}
+
