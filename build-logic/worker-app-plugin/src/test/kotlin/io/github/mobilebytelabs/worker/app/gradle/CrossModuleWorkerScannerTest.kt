@@ -141,6 +141,55 @@ class CrossModuleWorkerScannerTest {
     }
 
     @Test
+    fun `interleaved line and block comments in a ctor never corrupt param names, tags, or class name`() {
+        // v4.0.17 regression (CSS-43): a `// demo:begin` line before a param made the name regex
+        // capture `demo` (from `demo:begin`) → wrong + duplicate Koin keys → generated init wouldn't
+        // compile. White-label strip markers (// demo:begin / // demo:end) are common in fork ctors.
+        write(
+            "pkg/Commented.kt",
+            """
+            package com.example.sync
+
+            import io.github.mobilebytelabs.worker.CoroutineWorker
+            import io.github.mobilebytelabs.worker.WorkerContext
+            import io.github.mobilebytelabs.worker.app.WorkerKmp
+
+            @WorkerKmp(tags = ["sync"]) // trailing comment after the annotation
+            class /* block before name */ DataSyncWorker(
+                context: WorkerContext,
+                // demo:begin  <- must NOT be read as the next param's name
+                private val currencyRepository: CurrencyRepository,
+                private val macroIndicatorsRepository: MacroIndicatorsRepository,
+                /* demo:end */ @Named("db") private val persister: SyncStatePersister,
+            ) : CoroutineWorker(context)
+            """,
+        )
+
+        val def = CrossModuleWorkerScanner.scan(listOf(tmp), setOf("WorkerKmp")).single()
+        // Class name read past the block comment; tags intact.
+        assertEquals("com.example.sync.DataSyncWorker", def.fqn)
+        assertEquals(listOf("sync"), def.tags)
+        // Real param names — never "demo" from the strip-marker comments; no duplicate key.
+        assertEquals(
+            listOf("currencyRepository", "macroIndicatorsRepository", "persister"),
+            def.koinDeps.map { it.paramName },
+        )
+        assertEquals("db", def.koinDeps.first { it.paramName == "persister" }.namedQualifier)
+    }
+
+    @Test
+    fun `stripComments preserves slash-slash inside a string but removes real comments`() {
+        // A const value containing "//" must survive — the stripper is string-literal aware.
+        val out = CrossModuleWorkerScanner.stripComments(
+            "const val URL = \"https://x\" /* block */ // tail\nval y = 1",
+        )
+        assertTrue(out.contains("\"https://x\""), "string literal containing // is preserved")
+        assertTrue(!out.contains("/*") && !out.contains("*/"), "block comment removed")
+        assertTrue(!out.contains("tail") && !out.contains("block"), "comment bodies removed")
+        assertTrue(out.contains("val y = 1"), "code after the comments is preserved")
+    }
+
+    @Test
     fun `commonPackagePrefix resolves the module package for the zero-anchor shim`() {
         // Sibling files under one module package + a deeper sub-package → the common prefix is the
         // module package, so the v4.0.16 synthesized WorkerKmpAuto lands at `<prefix>.generated`.
