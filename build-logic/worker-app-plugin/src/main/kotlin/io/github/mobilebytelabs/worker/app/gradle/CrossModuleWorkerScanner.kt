@@ -44,7 +44,13 @@ internal object CrossModuleWorkerScanner {
             .filter { it.isDirectory }
             .flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" } }
             .sortedBy { it.path }
-            .map { it.readText() }
+            // Strip comments ONCE, up front, so EVERY downstream read (ctor param names, tags, class
+            // name, const map, annotation detection) is immune to interleaved // and /* */ comments.
+            // Without this, a `// demo:begin` line before a ctor param made the name regex capture
+            // `demo` (from `demo:begin`) as the param name (v4.0.16 bug: white-label strip markers in
+            // worker ctors → wrong/duplicate Koin keys → generated init won't compile). String-literal
+            // aware so a const value like "https://x" is never truncated.
+            .map { stripComments(it.readText()) }
             .toList()
         // Resolve compile-time const tag references (e.g. `SYNC_TAG`, `WorkerTags.DRAFT_TAG`) the
         // same way the within-module KSP does via the compile classpath — a tag's const SoT lives in
@@ -336,6 +342,111 @@ internal object CrossModuleWorkerScanner {
     }
 
     private fun Char.isIdentChar(): Boolean = isLetterOrDigit() || this == '_'
+
+    /**
+     * Removes Kotlin `//` line comments and `/* */` block comments (nestable) from [text], while
+     * preserving everything inside string literals (`"…"`, `"""…"""`) and char literals (`'…'`) — so
+     * a const value like `"http://x"` is never truncated. A block comment is replaced by a single
+     * space plus any newlines it spanned (keeps token separation + line structure); a line comment is
+     * dropped up to (not including) its newline. Applied once per file in [scan] so the hand-parser
+     * reads real tokens only, immune to comments interleaved anywhere (notably ctor param lists).
+     */
+    internal fun stripComments(text: String): String {
+        val sb = StringBuilder(text.length)
+        val n = text.length
+        var i = 0
+        while (i < n) {
+            val c = text[i]
+            when {
+                // Raw string """…""" — copy verbatim through the closing triple quote.
+                c == '"' && i + 2 < n && text[i + 1] == '"' && text[i + 2] == '"' -> {
+                    sb.append("\"\"\"")
+                    i += 3
+                    while (i < n) {
+                        if (text[i] == '"' && i + 2 < n && text[i + 1] == '"' && text[i + 2] == '"') {
+                            sb.append("\"\"\"")
+                            i += 3
+                            break
+                        }
+                        sb.append(text[i])
+                        i++
+                    }
+                }
+
+                // Normal string "…" — copy verbatim, honoring backslash escapes.
+                c == '"' -> {
+                    sb.append(c)
+                    i++
+                    while (i < n) {
+                        val d = text[i]
+                        sb.append(d)
+                        if (d == '\\' && i + 1 < n) {
+                            sb.append(text[i + 1])
+                            i += 2
+                            continue
+                        }
+                        i++
+                        if (d == '"') break
+                    }
+                }
+
+                // Char literal '…' — copy verbatim, honoring backslash escapes.
+                c == '\'' -> {
+                    sb.append(c)
+                    i++
+                    while (i < n) {
+                        val d = text[i]
+                        sb.append(d)
+                        if (d == '\\' && i + 1 < n) {
+                            sb.append(text[i + 1])
+                            i += 2
+                            continue
+                        }
+                        i++
+                        if (d == '\'') break
+                    }
+                }
+
+                // Line comment — drop to end of line (leave the newline for the next iteration).
+                c == '/' && i + 1 < n && text[i + 1] == '/' -> {
+                    i += 2
+                    while (i < n && text[i] != '\n') i++
+                }
+
+                // Block comment (nestable) — replace with a space + any newlines it spanned.
+                c == '/' && i + 1 < n && text[i + 1] == '*' -> {
+                    i += 2
+                    var depth = 1
+                    val newlines = StringBuilder()
+                    while (i < n && depth > 0) {
+                        when {
+                            text[i] == '/' && i + 1 < n && text[i + 1] == '*' -> {
+                                depth++
+                                i += 2
+                            }
+
+                            text[i] == '*' && i + 1 < n && text[i + 1] == '/' -> {
+                                depth--
+                                i += 2
+                            }
+
+                            else -> {
+                                if (text[i] == '\n') newlines.append('\n')
+                                i++
+                            }
+                        }
+                    }
+                    sb.append(' ').append(newlines)
+                }
+
+                else -> {
+                    sb.append(c)
+                    i++
+                }
+            }
+        }
+        return sb.toString()
+    }
 
     private val PACKAGE_RX = Regex("""^package\s+([A-Za-z0-9_.]+)""", RegexOption.MULTILINE)
     private val STRING_LITERAL_RX = Regex(""""([^"]*)"""")

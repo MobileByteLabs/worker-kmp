@@ -30,8 +30,13 @@ interface MacroIndicatorsRepository
 @WorkerKmp(tags = [SYNC_TAG])
 class ConstMultiParamWorker(
     context: WorkerContext,
+    // demo:begin  (v4.0.17 regression guard, CSS-43: a white-label strip marker interleaved in the
+    // ctor param list — the cross-module scanner must read `currencyRepository`, NOT `demo` from
+    // this `demo:begin` comment. If the scanner regressed, the generated init would emit a bogus
+    // duplicate `demo = getKoin().get()` key here and this sample would FAIL to compile.)
     private val currencyRepository: CurrencyRepository,
     private val macroIndicatorsRepository: MacroIndicatorsRepository,
+    // demo:end
 ) : CoroutineWorker(context) {
     override suspend fun doWork(): WorkResult {
         // Touch the injected deps so they are not unused.
