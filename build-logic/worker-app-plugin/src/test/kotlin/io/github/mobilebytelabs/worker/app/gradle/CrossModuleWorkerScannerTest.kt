@@ -141,6 +141,52 @@ class CrossModuleWorkerScannerTest {
     }
 
     @Test
+    fun `streaming scan finds workers among noise files and resolves a const from a worker-free file`() {
+        // v4.0.18 memory-bounded streaming regression: scan() no longer slurps the whole closure into
+        // a List<String>; it streams file-by-file with a cheap pre-gate (pass-1 skips files with no
+        // `const`, pass-2 skips files with no `@<annotation>`). This must NOT change results:
+        //  (1) the tag const SoT lives in a file that declares NO worker → pass-1 must still read it;
+        //  (2) a worker in a separate file must resolve that cross-file const;
+        //  (3) dozens of plain non-worker files must be ignored without perturbing the scan.
+        write(
+            "tags/Tags.kt",
+            """
+            package com.example.tags
+
+            const val NIGHTLY_TAG: String = "nightly"
+            """,
+        )
+        // Noise: many worker-free, const-free files the gates must skip.
+        repeat(40) { idx ->
+            write("noise/Noise$idx.kt", "package com.example.noise\n\nclass Noise$idx { fun f() = $idx }")
+        }
+        write(
+            "pkg/NightlyWorker.kt",
+            """
+            package com.example.sync
+
+            import io.github.mobilebytelabs.worker.CoroutineWorker
+            import io.github.mobilebytelabs.worker.WorkerContext
+            import io.github.mobilebytelabs.worker.app.WorkerKmp
+            import com.example.tags.NIGHTLY_TAG
+
+            @WorkerKmp(tags = [NIGHTLY_TAG])
+            class NightlyWorker(
+                context: WorkerContext,
+                private val repo: Repo,
+            ) : CoroutineWorker(context)
+            """,
+        )
+
+        val defs = CrossModuleWorkerScanner.scan(listOf(tmp), setOf("WorkerKmp"))
+        assertEquals(1, defs.size, "only the one @WorkerKmp class, all 40 noise files ignored")
+        val def = defs.single()
+        assertEquals("com.example.sync.NightlyWorker", def.fqn)
+        assertEquals(listOf("nightly"), def.tags, "const from a worker-FREE file still resolved by pass-1")
+        assertEquals(listOf("repo"), def.koinDeps.map { it.paramName })
+    }
+
+    @Test
     fun `interleaved line and block comments in a ctor never corrupt param names, tags, or class name`() {
         // v4.0.17 regression (CSS-43): a `// demo:begin` line before a param made the name regex
         // capture `demo` (from `demo:begin`) → wrong + duplicate Koin keys → generated init wouldn't

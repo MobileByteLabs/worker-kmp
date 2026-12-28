@@ -40,26 +40,50 @@ internal object CrossModuleWorkerScanner {
         if (annotationSimpleNames.isEmpty()) return emptyList()
         // Longest-first so a prefix name (e.g. "WorkerKmp") never shadows a longer configured one.
         val names = annotationSimpleNames.sortedByDescending { it.length }
-        val texts = sourceDirs.asSequence()
+        // Enumerate the closure's `.kt` files ONCE, deterministically ordered — but DO NOT slurp their
+        // contents into a list. On a large (~50-module) dependency closure, holding every stripped
+        // commonMain file as a List<String> (iterated twice, re-run per codegen task, several of which
+        // run in parallel) ballooned the Gradle daemon heap and OOM-killed memory-constrained wasmJs CI
+        // runners (CSS-rajans-macbook-pro-4-44, worker-kmp 4.0.15+). Stream instead: read → strip →
+        // extract → DISCARD each file's text before the next, so the live footprint is O(largest single
+        // file) + the small const map + the small WorkerDef list — never O(entire closure source).
+        val files = sourceDirs.asSequence()
             .filter { it.isDirectory }
             .flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" } }
             .sortedBy { it.path }
-            // Strip comments ONCE, up front, so EVERY downstream read (ctor param names, tags, class
-            // name, const map, annotation detection) is immune to interleaved // and /* */ comments.
-            // Without this, a `// demo:begin` line before a ctor param made the name regex capture
-            // `demo` (from `demo:begin`) as the param name (v4.0.16 bug: white-label strip markers in
-            // worker ctors → wrong/duplicate Koin keys → generated init won't compile). String-literal
-            // aware so a const value like "https://x" is never truncated.
-            .map { stripComments(it.readText()) }
             .toList()
-        // Resolve compile-time const tag references (e.g. `SYNC_TAG`, `WorkerTags.DRAFT_TAG`) the
-        // same way the within-module KSP does via the compile classpath — a tag's const SoT lives in
-        // the scanned dependency-closure commonMain, so a prior pass builds a const → value map. This
-        // keeps a cross-module const-tagged worker in the SAME tag group as the within-module path;
-        // without it, the literal token "SYNC_TAG" would become a bogus group and the worker would be
-        // invisible to isAnyWorkActiveByTag / enqueueAllByTag / periodic-spec parsing.
-        val constMap = buildConstMap(texts)
-        return texts.flatMap { parseFile(it, names, constMap) }
+        // Pass 1 — resolve compile-time const tag references (e.g. `SYNC_TAG`, `WorkerTags.DRAFT_TAG`)
+        // the same way the within-module KSP does via the compile classpath: a tag's const SoT lives in
+        // the scanned dependency-closure commonMain, so this pass builds a const → value map, keeping a
+        // cross-module const-tagged worker in the SAME tag group as the within-module path (without it
+        // the literal token "SYNC_TAG" would become a bogus group, invisible to isAnyWorkActiveByTag /
+        // enqueueAllByTag / periodic-spec parsing). Only a file that declares a `const` can contribute,
+        // so the vast majority of closure files are skipped before the comment strip. First writer wins
+        // in path order (deterministic, identical to the former single-pass build).
+        val constMap = HashMap<String, String>()
+        for (f in files) {
+            val raw = f.readText()
+            if (!raw.contains("const")) continue
+            // Strip comments so a `// const val …` or a const inside a block comment can't pollute the
+            // map; string-literal aware so a value like "https://x" is never truncated. The stripped
+            // text is released as soon as the consts are collected.
+            collectConsts(stripComments(raw), constMap)
+        }
+        // Pass 2 — workers. Only a file that mentions a recognized annotation token can contribute a
+        // worker, so skip the rest BEFORE the (more expensive) comment strip + hand-parse. Comment
+        // stripping runs per file so EVERY downstream read (ctor param names, tags, class name,
+        // annotation detection) is immune to interleaved // and /* */ comments — without it a
+        // `// demo:begin` line before a ctor param made the name regex capture `demo` (v4.0.16 bug:
+        // white-label strip markers in worker ctors → wrong/duplicate Koin keys → init won't compile).
+        // A raw-text gate never yields a false negative: comment stripping only removes comments, never
+        // real code, so a genuine `@WorkerKmp` is always present in the raw text too.
+        val defs = mutableListOf<WorkerDef>()
+        for (f in files) {
+            val raw = f.readText()
+            if (names.none { raw.contains("@$it") }) continue
+            defs += parseFile(stripComments(raw), names, constMap)
+        }
+        return defs
     }
 
     /**
@@ -186,16 +210,16 @@ internal object CrossModuleWorkerScanner {
         }
     }
 
-    /** Builds a `const val NAME = "value"` map (simple name → value), top-level or inside object/companion. */
-    private fun buildConstMap(texts: List<String>): Map<String, String> {
-        val map = HashMap<String, String>()
-        texts.forEach { text ->
-            CONST_RX.findAll(text).forEach { m ->
-                // First writer wins; a duplicate simple name across objects is rare and noted in docs.
-                map.putIfAbsent(m.groupValues[1], m.groupValues[2])
-            }
+    /**
+     * Collects `const val NAME = "value"` entries (simple name → value), top-level or inside
+     * object/companion, from ONE file's (comment-stripped) text into [into]. Called per file during
+     * the streaming pass-1 so no file's text outlives the entries it contributes.
+     */
+    private fun collectConsts(text: String, into: HashMap<String, String>) {
+        CONST_RX.findAll(text).forEach { m ->
+            // First writer wins; a duplicate simple name across objects is rare and noted in docs.
+            into.putIfAbsent(m.groupValues[1], m.groupValues[2])
         }
-        return map
     }
 
     private fun parseKoinDeps(rawParams: String): List<DepType> {
