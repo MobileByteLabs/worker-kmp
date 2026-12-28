@@ -95,12 +95,20 @@ internal abstract class AbstractWorkerCodegenTask : DefaultTask() {
 
     /**
      * Dependency modules' `commonMain` source roots, scanned at execution for cross-module
-     * class-level `@WorkerKmp` (v4.0.15). Empty for a single-module consumer. Declared as inputs
-     * so a change to a cross-module worker re-triggers codegen.
+     * class-level `@WorkerKmp` (v4.0.15). Empty for a single-module consumer.
+     *
+     * Deliberately `@Internal`, NOT `@InputFiles` (v4.0.18) — the SAME rationale already applied to
+     * [sourceSetDirs] and [appModuleCommonMain]: these codegen tasks declare NO outputs
+     * (`@Internal generatedRoot`) and are therefore ALWAYS-RUN, so fingerprinting an input buys zero
+     * incrementality (the task re-runs every build regardless). Tracking it as `@InputFiles` only made
+     * Gradle fingerprint the ENTIRE ~50-module dependency-closure commonMain and RETAIN that snapshot
+     * in the daemon for the whole build session (plus serialize it into the config cache on cold CI) —
+     * retained heap that, stacked with the native wasm-opt spike, OOM-killed the 7GB wasmJs CI runner
+     * (CSS-rajans-macbook-pro-4-44). The "re-triggers codegen" intent was moot: the always-run task
+     * already regenerates every build. Still captured + serialized at config time (CC-safe) and still
+     * scanned at execution via [CrossModuleWorkerScanner.scan] — just not fingerprinted/retained.
      */
-    @get:InputFiles
-    @get:Optional
-    @get:PathSensitive(PathSensitivity.RELATIVE)
+    @get:Internal
     abstract val crossModuleWorkerSources: ConfigurableFileCollection
 
     /**
