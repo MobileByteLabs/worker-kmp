@@ -1,76 +1,153 @@
-# Publish Workflow — delegates to mbl-actionhub reusable publish workflow
+# Publish Workflow — SELF-CONTAINED (no external reusable workflow)
 #
-# Triggers:
-#   - Manual dispatch: workflow_dispatch (trigger from GitHub UI → Actions → Publish → Run workflow)
+# Publishes io.github.mobilebytelabs:worker-* to Maven Central (Sonatype Central Portal).
+# Formerly delegated to MobileByteLabs/mbl-actionhub/.github/workflows/publish-kmp-library.yml;
+# now inlined so worker-kmp owns its release path end-to-end.
 #
-# Version is read from gradle.properties (worker.version).
-# The workflow creates the GitHub release + tag automatically after publishing.
+# Two publish jobs, each on the runner it actually needs:
+#   • publish (cmp-* KMP modules)  → macos-15  (iOS/native klibs require macOS), ONE aggregate
+#     Gradle invocation publishes all 16 modules as a single atomic Central Portal deployment
+#     (one runner regardless of module count — no per-module matrix, no hosted-runner starvation).
+#   • publish-worker-app-plugin    → ubuntu-latest  (pure-JVM Gradle plugin, no klibs → no macOS,
+#     so it never fights the scarce hosted-macOS queue).
 #
-# Required secrets (org-level):
-#   MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD
-#   SIGNING_KEY_ID, SIGNING_PASSWORD, GPG_KEY_CONTENTS
+# Version is read from gradle.properties (worker.version). publish-target lets a dispatch publish
+# everything (default), or just one side — e.g. plugin-only when the cmp-* are already live.
+#
+# Required org-level secrets: MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD,
+#   SIGNING_KEY_ID, SIGNING_PASSWORD, GPG_KEY_CONTENTS.
 
 name: Publish
 
 on:
   workflow_dispatch:
     inputs:
-      module:
-        description: 'Specific module to publish (leave empty for all cmp-* modules)'
+      publish-target:
+        description: 'What to publish'
         required: false
-        type: string
-      version:
-        description: 'Override version (leave empty to use worker.version from gradle.properties)'
-        required: false
-        type: string
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - cmp-only
+          - plugin-only
 
 permissions:
   contents: write
-  pull-requests: write
 
 jobs:
+  # ─── cmp-* KMP modules — aggregate publish on a single macOS runner ──────────
   publish:
-    name: Publish cmp-* modules
-    uses: MobileByteLabs/mbl-actionhub/.github/workflows/publish-kmp-library.yml@v1.12.3
-    with:
-      module-pattern: 'cmp-'
-      module: ${{ inputs.module || '' }}
-      group-id: 'io.github.mobilebytelabs'
-      artifact-id: 'worker-kmp'
-      version: ${{ inputs.version || '' }}
-      gradle-properties-key: 'worker.version'
-      verify-against-maven: false
-      # Publish all 16 cmp-* modules in ONE macOS job via the root aggregate task (one atomic
-      # Central Portal deployment), instead of one macOS runner per module. The per-module matrix
-      # needed 16 simultaneous macos-15 runners against the hosted cap (~5), so most legs never
-      # acquired a runner and GitHub cancelled them — the whole-release-takes-many-attempts symptom.
-      # One Gradle build needs exactly one runner. (worker-app-plugin publishes in its own job below.)
-      aggregate-publish: true
-      bump-after-release: true
-      java-version: '21'
-      java-distribution: 'zulu'
-      sonatype-host: 'CENTRAL_PORTAL'
-      create-github-release: true
-    secrets: inherit
+    name: Publish cmp-* modules (aggregate)
+    if: ${{ inputs.publish-target != 'plugin-only' }}
+    runs-on: macos-15          # iOS/macOS/native klibs require macOS
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
 
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'zulu'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Resolve version
+        id: ver
+        shell: bash
+        run: echo "version=$(grep '^worker.version=' gradle.properties | cut -d= -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Decode GPG Key
+        shell: bash
+        run: echo "${{ secrets.GPG_KEY_CONTENTS }}" | base64 -d > /tmp/mbl-signing-key.asc
+
+      - name: Publish all cmp-* modules to Maven Central
+        env:
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          export ORG_GRADLE_PROJECT_signingInMemoryKey=$(cat /tmp/mbl-signing-key.asc)
+          # Root aggregate: publishAllPublicationsToMavenCentralRepository runs in every subproject
+          # that applies the vanniktech plugin (the 16 cmp-* modules), in ONE build → one atomic
+          # Central Portal deployment (SONATYPE_AUTOMATIC_RELEASE in gradle.properties releases it).
+          ./gradlew publishAllPublicationsToMavenCentralRepository \
+            --no-daemon \
+            --no-configuration-cache
+          rm -f /tmp/mbl-signing-key.asc
+
+  # ─── worker-app-plugin — pure-JVM, publishes on ubuntu (no macOS dependency) ──
   publish-worker-app-plugin:
-    name: Publish worker-app-plugin
-    # cmp-worker-app-plugin moved to build-logic/worker-app-plugin/ (kmp-product-flavors
-    # pattern) so the convention plugin in build-logic can apply it as a sibling. It's
-    # NOT discoverable by the cmp-* pattern job above — needs its own explicit job using
-    # module-path. Reference: kmp-product-flavors uses the same pattern.
-    uses: MobileByteLabs/mbl-actionhub/.github/workflows/publish-kmp-library.yml@v1.12.3
-    with:
-      module-path: 'build-logic/worker-app-plugin'
-      group-id: 'io.github.mobilebytelabs'
-      artifact-id: 'worker-app-plugin'
-      version: ${{ inputs.version || '' }}
-      version-source: 'gradle-properties'
-      gradle-properties-key: 'worker.version'
-      verify-against-maven: false
-      bump-after-release: false   # main job above already bumps once per run
-      java-version: '21'
-      java-distribution: 'zulu'
-      sonatype-host: 'CENTRAL_PORTAL'
-      create-github-release: false  # main job creates the release for the version
-    secrets: inherit
+    name: Publish worker-app-plugin (ubuntu — JVM-only)
+    if: ${{ inputs.publish-target != 'cmp-only' }}
+    # worker-app-plugin (build-logic/worker-app-plugin) is a PURE-JVM Gradle plugin — no Kotlin/Native
+    # or iOS klibs — so it does NOT need a macOS runner. Routing it through the macОS publish path made
+    # its leg fight the scarce hosted-macOS queue: it repeatedly sat ~15 min unassigned and was
+    # cancelled ("job not acquired by Runner of type hosted"), blocking the release every time.
+    # ubuntu-latest (abundant runners) makes it reliable and instant. Same in-memory GPG signing path.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'zulu'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Decode GPG Key
+        shell: bash
+        run: echo "${{ secrets.GPG_KEY_CONTENTS }}" | base64 -d > /tmp/mbl-signing-key.asc
+
+      - name: Publish worker-app-plugin to Maven Central
+        env:
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          export ORG_GRADLE_PROJECT_signingInMemoryKey=$(cat /tmp/mbl-signing-key.asc)
+          ./gradlew :build-logic:worker-app-plugin:publishAllPublicationsToMavenCentralRepository \
+            --no-daemon \
+            --no-configuration-cache
+          rm -f /tmp/mbl-signing-key.asc
+
+  # ─── GitHub release (flat vX.Y.Z tag) — only on a cmp-* (full) release ────────
+  create-release:
+    name: Create GitHub Release
+    needs: publish
+    if: ${{ inputs.publish-target != 'plugin-only' && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.publish.outputs.version }}
+          name: v${{ needs.publish.outputs.version }}
+          body: |
+            Published to Maven Central:
+            - `io.github.mobilebytelabs:worker-*:${{ needs.publish.outputs.version }}` (16 cmp-* modules)
+            - `io.github.mobilebytelabs:worker-app-plugin:${{ needs.publish.outputs.version }}`
+
+            Search: https://central.sonatype.com/search?q=io.github.mobilebytelabs
+          draft: false
+          prerelease: false
+          token: ${{ secrets.GH_TOKEN || github.token }}
