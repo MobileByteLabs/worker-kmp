@@ -31,7 +31,7 @@ permissions:
 jobs:
   publish:
     name: Publish cmp-* modules
-    uses: MobileByteLabs/mbl-actionhub/.github/workflows/publish-kmp-library.yml@v1.12.2
+    uses: MobileByteLabs/mbl-actionhub/.github/workflows/publish-kmp-library.yml@v1.12.3
     with:
       module-pattern: 'cmp-'
       module: ${{ inputs.module || '' }}
@@ -40,6 +40,12 @@ jobs:
       version: ${{ inputs.version || '' }}
       gradle-properties-key: 'worker.version'
       verify-against-maven: false
+      # Publish all 16 cmp-* modules in ONE macOS job via the root aggregate task (one atomic
+      # Central Portal deployment), instead of one macOS runner per module. The per-module matrix
+      # needed 16 simultaneous macos-15 runners against the hosted cap (~5), so most legs never
+      # acquired a runner and GitHub cancelled them — the whole-release-takes-many-attempts symptom.
+      # One Gradle build needs exactly one runner. (worker-app-plugin publishes in its own job below.)
+      aggregate-publish: true
       bump-after-release: true
       java-version: '21'
       java-distribution: 'zulu'
@@ -53,7 +59,7 @@ jobs:
     # pattern) so the convention plugin in build-logic can apply it as a sibling. It's
     # NOT discoverable by the cmp-* pattern job above — needs its own explicit job using
     # module-path. Reference: kmp-product-flavors uses the same pattern.
-    uses: MobileByteLabs/mbl-actionhub/.github/workflows/publish-kmp-library.yml@v1.12.2
+    uses: MobileByteLabs/mbl-actionhub/.github/workflows/publish-kmp-library.yml@v1.12.3
     with:
       module-path: 'build-logic/worker-app-plugin'
       group-id: 'io.github.mobilebytelabs'
