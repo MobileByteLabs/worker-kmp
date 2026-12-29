@@ -54,23 +54,44 @@ jobs:
     secrets: inherit
 
   publish-worker-app-plugin:
-    name: Publish worker-app-plugin
-    # cmp-worker-app-plugin moved to build-logic/worker-app-plugin/ (kmp-product-flavors
-    # pattern) so the convention plugin in build-logic can apply it as a sibling. It's
-    # NOT discoverable by the cmp-* pattern job above — needs its own explicit job using
-    # module-path. Reference: kmp-product-flavors uses the same pattern.
-    uses: MobileByteLabs/mbl-actionhub/.github/workflows/publish-kmp-library.yml@v1.12.3
-    with:
-      module-path: 'build-logic/worker-app-plugin'
-      group-id: 'io.github.mobilebytelabs'
-      artifact-id: 'worker-app-plugin'
-      version: ${{ inputs.version || '' }}
-      version-source: 'gradle-properties'
-      gradle-properties-key: 'worker.version'
-      verify-against-maven: false
-      bump-after-release: false   # main job above already bumps once per run
-      java-version: '21'
-      java-distribution: 'zulu'
-      sonatype-host: 'CENTRAL_PORTAL'
-      create-github-release: false  # main job creates the release for the version
-    secrets: inherit
+    name: Publish worker-app-plugin (ubuntu — JVM-only)
+    # worker-app-plugin (build-logic/worker-app-plugin) is a PURE-JVM Gradle plugin — no Kotlin/Native
+    # or iOS klibs — so it does NOT need a macOS runner. The shared reusable workflow publishes every
+    # module on macos-15 (required for the cmp-* KMP klibs). Routing this JVM-only module through that
+    # path made its leg fight the scarce hosted-macOS queue: it repeatedly sat ~15 min unassigned and
+    # was cancelled ("job not acquired by Runner of type hosted"), blocking the release every time.
+    # Publishing it inline on ubuntu-latest (abundant runners) makes it reliable and instant. The
+    # signing + Central steps are identical to the shared action's module-path branch (in-memory GPG).
+    # Version comes from gradle.properties (worker.version), matching the cmp-* release above.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'zulu'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Decode GPG Key
+        shell: bash
+        run: echo "${{ secrets.GPG_KEY_CONTENTS }}" | base64 -d > /tmp/mbl-signing-key.asc
+
+      - name: Publish worker-app-plugin to Maven Central
+        env:
+          ORG_GRADLE_PROJECT_signingInMemoryKeyId: ${{ secrets.SIGNING_KEY_ID }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_PASSWORD }}
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          export ORG_GRADLE_PROJECT_signingInMemoryKey=$(cat /tmp/mbl-signing-key.asc)
+          ./gradlew :build-logic:worker-app-plugin:publishAllPublicationsToMavenCentralRepository \
+            --no-daemon \
+            --no-configuration-cache
+          rm -f /tmp/mbl-signing-key.asc
